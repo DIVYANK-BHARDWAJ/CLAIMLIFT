@@ -2,7 +2,52 @@
  * Stellar integration layer entry point.
  *
  * Isolates all official Stellar SDK calls, Testnet passphrase guards,
- * read adapters, transaction construction, and independent ledger verification.
- * Implemented starting in Milestone 3.
+ * read adapters, and normalizers. Strictly read-only in Milestone 3.
  */
-export const STELLAR_ADAPTER_VERSION = "0.1.0";
+export const STELLAR_ADAPTER_VERSION = "0.3.0";
+
+export { isStellarAdapterError, StellarAdapterError, type StellarAdapterErrorCode } from "./errors";
+
+export {
+  FORBIDDEN_MAINNET_HOSTS,
+  resolveTestnetConfig,
+  TESTNET_HORIZON_URL,
+  TESTNET_NETWORK,
+  TESTNET_PASSPHRASE,
+  type StellarTestnetConfig,
+} from "./network";
+
+export {
+  assertValidEd25519PublicKey,
+  createTestnetHorizonClient,
+  type HorizonAccountBalance,
+  type HorizonAccountSummaryResponse,
+  type HorizonAssetRecord,
+  type HorizonClaimableBalanceRecord,
+  type HorizonClaimantPredicate,
+  type HorizonClaimantRecord,
+  type HorizonLatestLedgerResponse,
+  type StellarHorizonClient,
+} from "./horizon-client";
+
+export {
+  computeMinimumReserveStroops,
+  decimalToStroops,
+  NO_LIVE_PROVIDER_SNAPSHOT,
+  normalizeAccountSummary,
+  normalizeClaimableBalanceToSnapshot,
+  parseHorizonAssetString,
+  type NormalizedAccountSummary,
+  type NormalizedBalance,
+  type NormalizedClaimResult,
+  type NormalizeClaimSnapshotInput,
+  type ParsedHorizonAsset,
+} from "./normalizers";
+
+export {
+  DEFAULT_MAX_LEDGER_AGE_SECONDS,
+  inspectAccountClaims,
+  inspectSingleClaim,
+  type AccountInspectionResponse,
+  type InspectedClaimItem,
+} from "./read-adapter";
