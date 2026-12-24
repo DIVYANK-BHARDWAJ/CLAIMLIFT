@@ -8,6 +8,7 @@ export type {
   StellarNetwork,
   StroopsString,
 } from "./common";
+export { STELLAR_TESTNET_NETWORK_PASSPHRASE } from "./common";
 
 export type {
   ClaimantEligibility,
@@ -20,14 +21,19 @@ export type {
 
 export type {
   BlockedReasonCode,
+  BlockedResult,
   EligibleReasonCode,
+  EligibleResult,
   EligibilityResult,
   OrdinaryReasonCode,
+  OrdinaryResult,
   ReasonCodeMeta,
   RecoveryDisposition,
   RecoveryReasonCode,
   UnavailableReasonCode,
+  UnavailableResult,
   UnsupportedReasonCode,
+  UnsupportedResult,
 } from "./eligibility";
 export { REASON_CODE_CATALOG } from "./eligibility";
 
