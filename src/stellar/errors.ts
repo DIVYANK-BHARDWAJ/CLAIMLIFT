@@ -6,7 +6,10 @@ export type StellarAdapterErrorCode =
   | "CLAIM_NOT_FOUND"
   | "HORIZON_TIMEOUT"
   | "HORIZON_ERROR"
-  | "INVALID_HORIZON_RESPONSE";
+  | "INVALID_HORIZON_RESPONSE"
+  | "TX_BUILD_ERROR"
+  | "TX_VALIDATION_FAILED"
+  | "INVALID_SIGNATURE";
 
 export class StellarAdapterError extends Error {
   public readonly code: StellarAdapterErrorCode;
