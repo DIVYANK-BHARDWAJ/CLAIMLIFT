@@ -1,0 +1,552 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  CheckCircle2,
+  Clock,
+  Loader2,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Wallet,
+  XCircle,
+} from "lucide-react";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui";
+import { STELLAR_TESTNET_PASSPHRASE } from "@/config/env";
+import type { StoredRecoveryAttempt, StoredRecoveryQuote } from "@/core";
+import type { AttemptStatus, RecoveryReceipt } from "@/domain";
+import { stroopsToDecimal } from "@/lib/format-stroops";
+import { truncateMiddle } from "@/lib/utils";
+import { useWallet } from "@/lib/wallet";
+
+const LIFECYCLE_STEPS: readonly AttemptStatus[] = [
+  "QUOTED",
+  "ACCEPTED",
+  "DRAFTED",
+  "RECIPIENT_SIGNED",
+  "PROVIDER_SIGNED",
+  "SUBMITTED",
+  "CONFIRMED",
+];
+
+function getSessionId(): string {
+  if (typeof window === "undefined") return "ssr";
+  const key = "claimlift_session_id";
+  let existing = window.sessionStorage.getItem(key);
+  if (!existing) {
+    existing = `sess_${crypto.randomUUID()}`;
+    window.sessionStorage.setItem(key, existing);
+  }
+  return existing;
+}
+
+function useExpiryCountdown(expiresAt: string | null): string | null {
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!expiresAt) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [expiresAt]);
+
+  if (!expiresAt || nowMs === null) {
+    return null;
+  }
+
+  const diffMs = Date.parse(expiresAt) - nowMs;
+  if (Number.isNaN(diffMs)) {
+    return null;
+  }
+  if (diffMs <= 0) {
+    return "Expired";
+  }
+  const totalSeconds = Math.floor(diffMs / 1000);
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+
+interface ApiErrorShape {
+  error?: { code?: string; message?: string; retryable?: boolean };
+}
+
+export function RecoveryWorkspace() {
+  const wallet = useWallet();
+  const [balanceId, setBalanceId] = useState("");
+  const [quote, setQuote] = useState<StoredRecoveryQuote | null>(null);
+  const [attempt, setAttempt] = useState<StoredRecoveryAttempt | null>(null);
+  const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+
+  const countdown = useExpiryCountdown(quote?.expiresAt ?? null);
+  const currentStepIndex = attempt ? LIFECYCLE_STEPS.indexOf(attempt.status) : quote ? 0 : -1;
+
+  async function requestQuote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const accountId = wallet.state.publicKey;
+    if (!accountId) {
+      setError({
+        code: "WALLET_NOT_CONNECTED",
+        message: "Connect your Stellar Testnet wallet before requesting a recovery quote.",
+      });
+      return;
+    }
+    if (!balanceId.trim()) {
+      setError({
+        code: "INVALID_REQUEST",
+        message: "Enter a claimable balance ID to request a recovery quote.",
+      });
+      return;
+    }
+
+    setBusyAction("quote");
+    setError(null);
+    setQuote(null);
+    setAttempt(null);
+    setReceipt(null);
+
+    try {
+      const response = await fetch("/api/v1/quotes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: getSessionId(),
+          accountId,
+          balanceId: balanceId.trim(),
+        }),
+      });
+      const data = (await response.json()) as StoredRecoveryQuote & ApiErrorShape;
+      if (!response.ok) {
+        setError({
+          code: data.error?.code ?? "QUOTE_FAILED",
+          message: data.error?.message ?? "Unable to create recovery quote.",
+        });
+        return;
+      }
+      setQuote(data);
+    } catch {
+      setError({
+        code: "NETWORK_ERROR",
+        message: "Failed to reach the CLAIMLIFT quote API.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function acceptAndDraft() {
+    if (!quote) return;
+    setBusyAction("draft");
+    setError(null);
+
+    try {
+      const createRes = await fetch("/api/v1/attempts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: getSessionId(),
+          idempotencyKey: `idem_${quote.quoteId}`,
+          quoteId: quote.quoteId,
+          recipientPublicKey: quote.recipientPublicKey,
+          balanceId: quote.balanceId,
+          assetCode: quote.asset.code,
+          assetIssuer: quote.asset.issuer,
+        }),
+      });
+      const created = (await createRes.json()) as StoredRecoveryAttempt & ApiErrorShape;
+      if (!createRes.ok) {
+        setError({
+          code: created.error?.code ?? "ACCEPT_FAILED",
+          message: created.error?.message ?? "Failed to accept quote.",
+        });
+        return;
+      }
+      setAttempt(created);
+
+      const draftRes = await fetch(`/api/v1/attempts/${created.attemptId}/draft`, {
+        method: "POST",
+      });
+      const drafted = (await draftRes.json()) as StoredRecoveryAttempt & ApiErrorShape;
+      if (!draftRes.ok) {
+        setError({
+          code: drafted.error?.code ?? "DRAFT_FAILED",
+          message: drafted.error?.message ?? "Failed to draft recovery transaction.",
+        });
+        return;
+      }
+      setAttempt(drafted);
+    } catch {
+      setError({ code: "NETWORK_ERROR", message: "Network error while accepting/drafting." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function signWithWalletAndProvider() {
+    if (!attempt?.draftTxXdr) return;
+    setBusyAction("sign");
+    setError(null);
+
+    try {
+      const signed = await wallet.signTransaction({
+        xdr: attempt.draftTxXdr,
+        networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+        address: attempt.recipientPublicKey,
+      });
+
+      const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/sign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          signedTxXdr: signed.signedTxXdr,
+          networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+        }),
+      });
+      const data = (await res.json()) as StoredRecoveryAttempt & ApiErrorShape;
+      if (!res.ok) {
+        setError({
+          code: data.error?.code ?? "SIGNING_FAILED",
+          message: data.error?.message ?? "Dual-signature coordination failed.",
+        });
+        return;
+      }
+      setAttempt(data);
+    } catch (err) {
+      setError({
+        code: "WALLET_SIGNING_FAILED",
+        message: err instanceof Error ? err.message : "Wallet signing was cancelled or failed.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function submitOrReconcile(mode: "submit" | "reconcile") {
+    if (!attempt) return;
+    setBusyAction(mode);
+    setError(null);
+
+    try {
+      const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/${mode}`, {
+        method: "POST",
+      });
+      const data = (await res.json()) as {
+        attempt?: StoredRecoveryAttempt;
+        receipt?: RecoveryReceipt | null;
+      } & ApiErrorShape;
+
+      if (!res.ok || !data.attempt) {
+        setError({
+          code: data.error?.code ?? `${mode.toUpperCase()}_FAILED`,
+          message: data.error?.message ?? `Failed to ${mode} recovery attempt.`,
+        });
+        return;
+      }
+
+      setAttempt(data.attempt);
+      if (data.receipt) {
+        setReceipt(data.receipt);
+      }
+    } catch {
+      setError({
+        code: "NETWORK_ERROR",
+        message: `Network error during ${mode}. Reconcile by expected transaction hash before retrying.`,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function cancelCurrentAttempt() {
+    if (!attempt) return;
+    setBusyAction("cancel");
+    setError(null);
+    try {
+      const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Cancelled by user in recovery workspace." }),
+      });
+      const data = (await res.json()) as StoredRecoveryAttempt & ApiErrorShape;
+      if (!res.ok) {
+        setError({
+          code: data.error?.code ?? "CANCEL_FAILED",
+          message: data.error?.message ?? "Could not cancel attempt.",
+        });
+        return;
+      }
+      setAttempt(data);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Alert variant="warning" title="Live Provider Inventory Not Yet Connected">
+        Orchestration, dual-signature verification, idempotency, and hash-first reconciliation APIs
+        are live on Stellar Testnet. Because Member 2&apos;s live provider inventory and database
+        are not yet attached, quote requests honestly return{" "}
+        <span className="font-mono font-semibold">PROVIDER_UNAVAILABLE</span> instead of fake
+        offers.
+      </Alert>
+
+      {/* Step 1: Request Quote */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Request Recovery Quote</CardTitle>
+            <Badge variant={wallet.state.connected ? "eligible" : "neutral"}>
+              {wallet.state.connected && wallet.state.publicKey
+                ? `Wallet: ${truncateMiddle(wallet.state.publicKey, 5, 5)}`
+                : "Wallet Disconnected"}
+            </Badge>
+          </div>
+          <CardDescription>
+            Quotes bind to your connected Testnet wallet, exact claimable balance ID, asset issuer,
+            and policy expiry.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={requestQuote} className="flex flex-col gap-3 sm:flex-row">
+            <input
+              type="text"
+              value={balanceId}
+              onChange={(e) => setBalanceId(e.target.value)}
+              placeholder="Claimable balance ID (hex)"
+              aria-label="Claimable balance ID"
+              className="h-10 flex-1 rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none sm:text-sm"
+            />
+            <Button
+              type="submit"
+              size="lg"
+              className="h-10 shrink-0"
+              disabled={busyAction !== null || !wallet.state.connected}
+            >
+              {busyAction === "quote" ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Wallet className="h-4 w-4" aria-hidden="true" />
+              )}
+              Request Quote
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {error ? (
+        <Alert variant="danger" title={`Error (${error.code})`}>
+          {error.message}
+        </Alert>
+      ) : null}
+
+      {/* Lifecycle Progress */}
+      {quote || attempt ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Recovery Lifecycle</CardTitle>
+            <CardDescription>
+              Authoritative state transitions enforced by the domain state machine
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {LIFECYCLE_STEPS.map((step, idx) => {
+                const completed = attempt?.status === "CONFIRMED" || idx < currentStepIndex;
+                const active = attempt?.status === step || (!attempt && step === "QUOTED");
+                return (
+                  <Badge
+                    key={step}
+                    variant={completed ? "eligible" : active ? "brand" : "neutral"}
+                    className="font-mono text-[10px]"
+                  >
+                    {step}
+                  </Badge>
+                );
+              })}
+              {attempt?.status === "UNKNOWN" ? (
+                <Badge variant="testnet" className="font-mono text-[10px]">
+                  UNKNOWN (Reconcile Required)
+                </Badge>
+              ) : null}
+              {attempt?.status === "FAILED" ||
+              attempt?.status === "CANCELLED" ||
+              attempt?.status === "REJECTED" ||
+              attempt?.status === "EXPIRED" ? (
+                <Badge variant="blocked" className="font-mono text-[10px]">
+                  {attempt.status}
+                </Badge>
+              ) : null}
+            </div>
+
+            {attempt?.expectedTxHash ? (
+              <p className="rounded border border-border bg-canvas px-3 py-2 font-mono text-[11px] text-ink-secondary">
+                Expected TX Hash (persisted before broadcast): {attempt.expectedTxHash}
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Quote Breakdown & Actions */}
+      {quote ? (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle>Quote Breakdown ({quote.asset.code})</CardTitle>
+              <Badge variant={countdown === "Expired" ? "blocked" : "testnet"}>
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                {countdown ?? "Loading expiry..."}
+              </Badge>
+            </div>
+            <CardDescription>
+              Mechanism: <span className="font-mono">{quote.breakdown.fundingMechanism}</span>{" "}
+              (outright XLM transfer — not native reserve sponsorship)
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-3 rounded-lg border border-border bg-canvas p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">Gross Claim</span>
+                <span className="font-mono font-semibold text-ink tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.grossClaimAmountStroops)} {quote.asset.code}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">
+                  Provider XLM Funding
+                </span>
+                <span className="font-mono font-semibold text-ink tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.xlmFundingStroops)} XLM
+                </span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">
+                  Provider Compensation
+                </span>
+                <span className="font-mono font-semibold text-ink tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.providerCompensationStroops)} {quote.asset.code}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">
+                  Expected Net Recipient
+                </span>
+                <span className="font-mono font-bold text-status-eligible tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.expectedNetAssetAmountStroops)}{" "}
+                  {quote.asset.code}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">Est. Network Fee</span>
+                <span className="font-mono font-semibold text-ink tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.estimatedNetworkFeeStroops)} XLM
+                </span>
+              </div>
+              <div>
+                <span className="block text-[11px] text-ink-muted uppercase">
+                  Remaining Spendable XLM
+                </span>
+                <span className="font-mono font-semibold text-ink tabular-nums">
+                  {stroopsToDecimal(quote.breakdown.expectedRemainingSpendableXlmStroops)} XLM
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {!attempt ? (
+                <Button onClick={() => void acceptAndDraft()} disabled={busyAction !== null}>
+                  {busyAction === "draft" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Accept Quote & Draft TX
+                </Button>
+              ) : null}
+
+              {attempt?.status === "DRAFTED" ? (
+                <Button
+                  onClick={() => void signWithWalletAndProvider()}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === "sign" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Wallet className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Sign with Wallet & Co-Sign
+                </Button>
+              ) : null}
+
+              {attempt?.status === "PROVIDER_SIGNED" ? (
+                <Button
+                  onClick={() => void submitOrReconcile("submit")}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === "submit" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Submit & Verify on Testnet
+                </Button>
+              ) : null}
+
+              {attempt?.status === "UNKNOWN" || attempt?.status === "SUBMITTED" ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => void submitOrReconcile("reconcile")}
+                  disabled={busyAction !== null}
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Reconcile by TX Hash
+                </Button>
+              ) : null}
+
+              {attempt && (attempt.status === "QUOTED" || attempt.status === "DRAFTED") ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => void cancelCurrentAttempt()}
+                  disabled={busyAction !== null}
+                >
+                  <XCircle className="h-4 w-4" aria-hidden="true" />
+                  Cancel
+                </Button>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Verified Receipt — ONLY rendered after independent ledger verification */}
+      {receipt && attempt?.status === "CONFIRMED" ? (
+        <Alert variant="success" title="Settlement Independently Verified on Stellar Testnet">
+          <div className="mt-1 space-y-1 text-xs">
+            <p className="flex items-center gap-1.5 font-medium">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Receipt {receipt.receiptId} — Ledger #{receipt.ledgerSequence}
+            </p>
+            <p className="font-mono break-all">TX Hash: {receipt.txHash}</p>
+            <p className="font-mono">
+              Net Received: {stroopsToDecimal(receipt.actualRecipientNetStroops)}{" "}
+              {receipt.asset.code}
+            </p>
+          </div>
+        </Alert>
+      ) : null}
+    </div>
+  );
+}
