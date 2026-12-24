@@ -25,6 +25,15 @@ export {
 } from "./tx-verifier";
 
 export {
+  getStellarTestnetExplorerTxUrl,
+  TX_HASH_HEX_PATTERN,
+  verifyTransactionOnTestnet,
+  type IndependentReceiptVerification,
+  type IndependentVerificationStatus,
+  type VerifiedOperationDetail,
+} from "./receipt-verifier";
+
+export {
   FORBIDDEN_MAINNET_HOSTS,
   resolveTestnetConfig,
   TESTNET_HORIZON_URL,
