@@ -4,9 +4,25 @@
  * Isolates all official Stellar SDK calls, Testnet passphrase guards,
  * read adapters, and normalizers. Strictly read-only in Milestone 3.
  */
-export const STELLAR_ADAPTER_VERSION = "0.3.0";
+export const STELLAR_ADAPTER_VERSION = "0.4.0";
 
 export { isStellarAdapterError, StellarAdapterError, type StellarAdapterErrorCode } from "./errors";
+
+export {
+  buildCanonicalRecoveryTransaction,
+  buildRecoveryTxParamsFromQuote,
+  stroopsToStellarDecimal,
+  type BuiltRecoveryTransaction,
+  type DecodedRecoveryOperationSummary,
+  type RecoveryTxParams,
+} from "./tx-builder";
+
+export {
+  assertTransactionSignedBy,
+  verifyCanonicalRecoveryTransaction,
+  type ExpectedRecoveryTerms,
+  type VerifiedRecoveryTransaction,
+} from "./tx-verifier";
 
 export {
   FORBIDDEN_MAINNET_HOSTS,

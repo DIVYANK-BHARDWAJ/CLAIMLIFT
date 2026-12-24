@@ -1,0 +1,271 @@
+import {
+  FeeBumpTransaction,
+  Keypair,
+  MemoNone,
+  TransactionBuilder,
+  type Transaction,
+} from "@stellar/stellar-sdk";
+
+type DecodedOperation = Transaction["operations"][number];
+import type { StroopsString } from "@/domain";
+import { StellarAdapterError } from "./errors";
+import { TESTNET_PASSPHRASE } from "./network";
+import { decimalToStroops } from "./normalizers";
+
+export interface ExpectedRecoveryTerms {
+  readonly networkPassphrase?: string | undefined;
+  readonly providerPublicKey: string;
+  readonly recipientPublicKey: string;
+  readonly balanceId: string;
+  readonly assetCode: string;
+  readonly assetIssuer: string;
+  readonly xlmFundingStroops: StroopsString;
+  readonly providerCompensationStroops: StroopsString;
+  readonly maxFeeStroops?: string | undefined;
+}
+
+export interface VerifiedRecoveryTransaction {
+  readonly valid: true;
+  readonly txHashHex: string;
+  readonly networkPassphrase: string;
+  readonly sourceAccount: string;
+  readonly sequence: string;
+  readonly feeStroops: string;
+  readonly minTimeUnix: number;
+  readonly maxTimeUnix: number;
+  readonly signatureCount: number;
+  readonly signerPublicKeysPresent: readonly string[];
+}
+
+function reject(message: string): never {
+  throw new StellarAdapterError("TX_VALIDATION_FAILED", message);
+}
+
+function decodeTestnetTransaction(xdr: string, expectedPassphrase: string): Transaction {
+  if (expectedPassphrase !== TESTNET_PASSPHRASE) {
+    throw new StellarAdapterError(
+      "UNSUPPORTED_NETWORK",
+      "Transaction verification is strictly restricted to Stellar Testnet.",
+    );
+  }
+
+  let parsed: Transaction | FeeBumpTransaction;
+  try {
+    parsed = TransactionBuilder.fromXDR(xdr, expectedPassphrase);
+  } catch (error) {
+    throw new StellarAdapterError(
+      "TX_VALIDATION_FAILED",
+      "Failed to decode transaction XDR for Stellar Testnet.",
+      { cause: error },
+    );
+  }
+
+  if (parsed instanceof FeeBumpTransaction) {
+    reject("Fee-bump transaction envelopes are rejected by CLAIMLIFT MVP policy.");
+  }
+
+  return parsed;
+}
+
+function extractMatchingSigners(tx: Transaction, candidatePublicKeys: readonly string[]): string[] {
+  const hash = tx.hash();
+  const matched: string[] = [];
+
+  for (const pubKey of candidatePublicKeys) {
+    let keypair: Keypair;
+    try {
+      keypair = Keypair.fromPublicKey(pubKey);
+    } catch {
+      continue;
+    }
+
+    const hasValidSig = tx.signatures.some((decorated) => {
+      try {
+        return keypair.verify(hash, decorated.signature);
+      } catch {
+        return false;
+      }
+    });
+
+    if (hasValidSig) {
+      matched.push(pubKey);
+    }
+  }
+
+  return matched;
+}
+
+function assertOperation0PaymentXlm(
+  op: DecodedOperation | undefined,
+  expected: ExpectedRecoveryTerms,
+): void {
+  if (!op || op.type !== "payment") {
+    reject("Operation 0 must be a 'payment' operation transferring XLM to the recipient.");
+  }
+  if (op.source !== expected.providerPublicKey) {
+    reject("Operation 0 source account must equal the provider public key.");
+  }
+  if (op.destination !== expected.recipientPublicKey) {
+    reject("Operation 0 destination must equal the recipient public key.");
+  }
+  if (!op.asset.isNative()) {
+    reject("Operation 0 must transfer native XLM.");
+  }
+  const actualStroops = decimalToStroops(op.amount);
+  if (actualStroops !== expected.xlmFundingStroops) {
+    reject(
+      `Operation 0 XLM amount mismatch: expected ${expected.xlmFundingStroops} stroops, got ${actualStroops}.`,
+    );
+  }
+}
+
+function assertOperation1ChangeTrust(
+  op: DecodedOperation | undefined,
+  expected: ExpectedRecoveryTerms,
+): void {
+  if (!op || op.type !== "changeTrust") {
+    reject("Operation 1 must be a 'changeTrust' operation for the target asset.");
+  }
+  if (op.source !== expected.recipientPublicKey) {
+    reject("Operation 1 source account must equal the recipient public key.");
+  }
+  if (!("code" in op.line) || !("issuer" in op.line)) {
+    reject("Operation 1 must establish a trustline for an issued asset.");
+  }
+  if (op.line.code !== expected.assetCode || op.line.issuer !== expected.assetIssuer) {
+    reject(
+      `Operation 1 asset mismatch: expected ${expected.assetCode}:${expected.assetIssuer}, got ${op.line.code}:${op.line.issuer}.`,
+    );
+  }
+}
+
+function assertOperation2ClaimBalance(
+  op: DecodedOperation | undefined,
+  expected: ExpectedRecoveryTerms,
+): void {
+  if (!op || op.type !== "claimClaimableBalance") {
+    reject("Operation 2 must be a 'claimClaimableBalance' operation.");
+  }
+  if (op.source !== expected.recipientPublicKey) {
+    reject("Operation 2 source account must equal the recipient public key.");
+  }
+  if (op.balanceId.toLowerCase() !== expected.balanceId.toLowerCase()) {
+    reject(`Operation 2 balance ID mismatch: expected ${expected.balanceId}, got ${op.balanceId}.`);
+  }
+}
+
+function assertOperation3PaymentAsset(
+  op: DecodedOperation | undefined,
+  expected: ExpectedRecoveryTerms,
+): void {
+  if (!op || op.type !== "payment") {
+    reject("Operation 3 must be a 'payment' operation paying provider compensation.");
+  }
+  if (op.source !== expected.recipientPublicKey) {
+    reject("Operation 3 source account must equal the recipient public key.");
+  }
+  if (op.destination !== expected.providerPublicKey) {
+    reject("Operation 3 destination must equal the provider public key.");
+  }
+  if (op.asset.isNative()) {
+    reject("Operation 3 must pay the agreed issued asset, not native XLM.");
+  }
+  if (op.asset.code !== expected.assetCode || op.asset.issuer !== expected.assetIssuer) {
+    reject(
+      `Operation 3 asset mismatch: expected ${expected.assetCode}:${expected.assetIssuer}, got ${op.asset.code}:${op.asset.issuer}.`,
+    );
+  }
+  const actualStroops = decimalToStroops(op.amount);
+  if (actualStroops !== expected.providerCompensationStroops) {
+    reject(
+      `Operation 3 compensation mismatch: expected ${expected.providerCompensationStroops} stroops, got ${actualStroops}.`,
+    );
+  }
+}
+
+/**
+ * Independently decodes and validates a canonical 4-operation CLAIMLIFT recovery transaction XDR.
+ * Rejects altered bodies, fee-bump envelopes, extra operations, memos, wrong issuers,
+ * wrong amounts, missing finite time bounds, or non-Testnet passphrases.
+ */
+export function verifyCanonicalRecoveryTransaction(
+  xdr: string,
+  expected: ExpectedRecoveryTerms,
+): VerifiedRecoveryTransaction {
+  const networkPassphrase = expected.networkPassphrase ?? TESTNET_PASSPHRASE;
+  const tx = decodeTestnetTransaction(xdr, networkPassphrase);
+
+  if (tx.source !== expected.providerPublicKey) {
+    reject("Transaction outer source account must equal the provider public key.");
+  }
+
+  if (tx.memo.type !== MemoNone) {
+    reject("Unexpected memo on recovery transaction; memo must be none.");
+  }
+
+  const timeBounds = tx.timeBounds;
+  if (!timeBounds) {
+    reject("Recovery transaction must include finite timeBounds.");
+  }
+  const minTimeUnix = Number(timeBounds.minTime);
+  const maxTimeUnix = Number(timeBounds.maxTime);
+  if (!Number.isFinite(minTimeUnix) || !Number.isFinite(maxTimeUnix) || maxTimeUnix <= 0) {
+    reject("Recovery transaction maxTime must be a finite positive timestamp.");
+  }
+  if (maxTimeUnix <= minTimeUnix) {
+    reject("Recovery transaction maxTime must be strictly greater than minTime.");
+  }
+
+  if (expected.maxFeeStroops !== undefined && BigInt(tx.fee) > BigInt(expected.maxFeeStroops)) {
+    reject(
+      `Transaction fee ${tx.fee} stroops exceeds maximum allowed ${expected.maxFeeStroops} stroops.`,
+    );
+  }
+
+  if (tx.operations.length !== 4) {
+    reject(`Expected exactly 4 operations in recovery transaction, found ${tx.operations.length}.`);
+  }
+
+  assertOperation0PaymentXlm(tx.operations[0], expected);
+  assertOperation1ChangeTrust(tx.operations[1], expected);
+  assertOperation2ClaimBalance(tx.operations[2], expected);
+  assertOperation3PaymentAsset(tx.operations[3], expected);
+
+  const signerPublicKeysPresent = extractMatchingSigners(tx, [
+    expected.recipientPublicKey,
+    expected.providerPublicKey,
+  ]);
+
+  return {
+    valid: true,
+    txHashHex: Buffer.from(tx.hash()).toString("hex"),
+    networkPassphrase,
+    sourceAccount: tx.source,
+    sequence: tx.sequence,
+    feeStroops: tx.fee,
+    minTimeUnix,
+    maxTimeUnix,
+    signatureCount: tx.signatures.length,
+    signerPublicKeysPresent,
+  };
+}
+
+/**
+ * Verifies that a decoded Testnet transaction carries a valid cryptographic signature
+ * from the specified Ed25519 public key.
+ */
+export function assertTransactionSignedBy(
+  xdr: string,
+  signerPublicKey: string,
+  networkPassphrase: string = TESTNET_PASSPHRASE,
+): string {
+  const tx = decodeTestnetTransaction(xdr, networkPassphrase);
+  const matched = extractMatchingSigners(tx, [signerPublicKey]);
+  if (!matched.includes(signerPublicKey)) {
+    throw new StellarAdapterError(
+      "INVALID_SIGNATURE",
+      `Transaction is missing a valid signature from required signer ${signerPublicKey}.`,
+    );
+  }
+  return Buffer.from(tx.hash()).toString("hex");
+}
