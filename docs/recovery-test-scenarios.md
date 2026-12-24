@@ -18,7 +18,7 @@ All test inputs use **synthetic placeholder identifiers** for Testnet only. No n
     "observedAt": "2026-12-24T12:00:00Z",
     "isFresh": true
   },
-  "balanceId": "00000000abcdef0123456789abcdef0123456789abcdef0123456789abcdef01",
+  "balanceId": "00000000abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123",
   "recipientPublicKey": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
   "asset": {
     "code": "TLIFT",
