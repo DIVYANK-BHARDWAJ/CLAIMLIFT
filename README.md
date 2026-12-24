@@ -43,6 +43,8 @@ docs/                             # Architecture guides & Member 2 QA scenarios
 ```bash
 npm install
 cp .env.example .env.local
+# Set DATABASE_URL in .env.local to your local PostgreSQL instance
+npx prisma migrate deploy
 npm run dev
 ```
 

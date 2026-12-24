@@ -37,3 +37,154 @@ export function getPublicNetworkConfig(): PublicNetworkConfig {
     horizonUrl,
   };
 }
+
+export interface ServerDatabaseConfig {
+  readonly databaseUrl: string;
+}
+
+/**
+ * Validates server-side PostgreSQL configuration.
+ * Fails closed when DATABASE_URL is missing or malformed; never logs the connection string.
+ */
+export function getServerDatabaseConfig(): ServerDatabaseConfig {
+  const raw = process.env["DATABASE_URL"];
+  if (!raw || raw.trim().length === 0) {
+    throw new Error("DATABASE_URL is required for PostgreSQL persistence and is not configured.");
+  }
+
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("DATABASE_URL is not a valid PostgreSQL connection URL.");
+  }
+
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error("DATABASE_URL must use the postgres:// or postgresql:// protocol.");
+  }
+
+  if (!parsed.hostname) {
+    throw new Error("DATABASE_URL must include a database host.");
+  }
+
+  return { databaseUrl: trimmed };
+}
+
+export function getAuthDomainConfig(): string {
+  const raw = process.env["CLAIMLIFT_AUTH_DOMAIN"] ?? process.env["NEXT_PUBLIC_APP_DOMAIN"];
+  if (raw && raw.trim().length > 0) {
+    return raw.trim().toLowerCase();
+  }
+  return "claimlift.testnet.local";
+}
+
+export const DEFAULT_MAX_LEDGER_AGE_SECONDS = 120;
+
+export function getLedgerFreshnessConfig(): { readonly maxLedgerAgeSeconds: number } {
+  const raw = process.env["CLAIMLIFT_MAX_LEDGER_AGE_SECONDS"];
+  if (!raw || raw.trim().length === 0) {
+    return { maxLedgerAgeSeconds: DEFAULT_MAX_LEDGER_AGE_SECONDS };
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < 10 || parsed > 3600) {
+    throw new Error("CLAIMLIFT_MAX_LEDGER_AGE_SECONDS must be an integer between 10 and 3600.");
+  }
+  return { maxLedgerAgeSeconds: parsed };
+}
+
+export const DEFAULT_SUBMISSION_TIMEOUT_MS = 15_000;
+
+export function getSubmissionTimeoutConfig(): { readonly submissionTimeoutMs: number } {
+  const raw = process.env["CLAIMLIFT_SUBMISSION_TIMEOUT_MS"];
+  if (!raw || raw.trim().length === 0) {
+    return { submissionTimeoutMs: DEFAULT_SUBMISSION_TIMEOUT_MS };
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < 1000 || parsed > 60_000) {
+    throw new Error("CLAIMLIFT_SUBMISSION_TIMEOUT_MS must be an integer between 1000 and 60000.");
+  }
+  return { submissionTimeoutMs: parsed };
+}
+
+export interface WorkerRuntimeConfig {
+  readonly pollIntervalMs: number;
+  readonly batchSize: number;
+  readonly maxRetries: number;
+  readonly lockTtlMs: number;
+}
+
+export function getWorkerConfig(): WorkerRuntimeConfig {
+  const parseBoundedInt = (name: string, def: number, min: number, max: number) => {
+    const raw = process.env[name];
+    if (!raw || raw.trim().length === 0) return def;
+    const val = Number(raw.trim());
+    if (!Number.isInteger(val) || val < min || val > max) {
+      throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+    }
+    return val;
+  };
+
+  return {
+    pollIntervalMs: parseBoundedInt("CLAIMLIFT_WORKER_POLL_INTERVAL_MS", 5_000, 500, 300_000),
+    batchSize: parseBoundedInt("CLAIMLIFT_WORKER_BATCH_SIZE", 10, 1, 100),
+    maxRetries: parseBoundedInt("CLAIMLIFT_WORKER_MAX_RETRIES", 8, 1, 50),
+    lockTtlMs: parseBoundedInt("CLAIMLIFT_WORKER_LOCK_TTL_MS", 30_000, 5_000, 300_000),
+  };
+}
+
+export function getAllowedOriginsConfig(): readonly string[] {
+  const raw = process.env["CLAIMLIFT_ALLOWED_ORIGINS"];
+  if (!raw || raw.trim().length === 0) {
+    return ["http://localhost:3000", "http://127.0.0.1:3000"];
+  }
+  const origins = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  for (const origin of origins) {
+    if (origin === "*") {
+      throw new Error("Wildcard '*' is forbidden in CLAIMLIFT_ALLOWED_ORIGINS.");
+    }
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`Invalid origin protocol in CLAIMLIFT_ALLOWED_ORIGINS: ${origin}`);
+    }
+  }
+  return origins;
+}
+
+export function getCsrfSecret(): string {
+  const raw = process.env["CLAIMLIFT_CSRF_SECRET"];
+  if (raw && raw.trim().length >= 16) {
+    return raw.trim();
+  }
+  return "claimlift-dev-csrf-secret-testnet-only";
+}
+
+export interface KillSwitchState {
+  readonly quotesDisabled: boolean;
+  readonly providerSigningDisabled: boolean;
+  readonly submissionDisabled: boolean;
+  readonly reconciliationDisabled: boolean;
+  readonly settlementDisabled: boolean;
+}
+
+export function getKillSwitchConfig(): KillSwitchState {
+  const parseBool = (name: string): boolean => {
+    const raw = process.env[name];
+    if (!raw || raw.trim().length === 0) return false;
+    const norm = raw.trim().toLowerCase();
+    if (norm === "true" || norm === "1") return true;
+    if (norm === "false" || norm === "0") return false;
+    throw new Error(`${name} must be 'true' or 'false'.`);
+  };
+
+  return {
+    quotesDisabled: parseBool("CLAIMLIFT_DISABLE_QUOTES"),
+    providerSigningDisabled: parseBool("CLAIMLIFT_DISABLE_PROVIDER_SIGNING"),
+    submissionDisabled: parseBool("CLAIMLIFT_DISABLE_SUBMISSION"),
+    reconciliationDisabled: parseBool("CLAIMLIFT_DISABLE_RECONCILIATION"),
+    settlementDisabled: parseBool("CLAIMLIFT_DISABLE_SETTLEMENT"),
+  };
+}

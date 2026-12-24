@@ -104,9 +104,9 @@ export function HistoryView() {
 
   return (
     <div className="space-y-6">
-      <Alert variant="warning" title="Ephemeral Dev Persistence Active">
-        Attempt history reads from the real orchestration runtime (no fake rows). Until Member 2
-        connects PostgreSQL persistence, attempts live only for the current server process.
+      <Alert variant="warning" title="Authenticated Session Scope">
+        Attempt history is scoped to your authenticated Stellar Testnet wallet session. Connect and
+        sign in with your wallet to view your recovery attempts.
       </Alert>
 
       {/* Filter Bar */}

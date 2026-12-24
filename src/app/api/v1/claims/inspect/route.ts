@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { enforceRateLimit } from "@/core";
 import { inspectAccountClaims, inspectSingleClaim } from "@/stellar";
 import { mapInspectionErrorToResponse } from "../error-response";
 
@@ -7,6 +8,12 @@ export const dynamic = "force-dynamic";
 const ALLOWED_KEYS = new Set(["accountId", "balanceId"]);
 
 export async function POST(request: NextRequest) {
+  try {
+    await enforceRateLimit(request, { category: "PUBLIC_INSPECT" });
+  } catch (error) {
+    return mapInspectionErrorToResponse(error);
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();

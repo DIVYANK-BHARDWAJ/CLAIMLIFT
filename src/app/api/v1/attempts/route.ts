@@ -1,20 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getRecoveryOrchestrator } from "@/core";
+import {
+  CoreOrchestrationError,
+  enforceRateLimit,
+  getRecoveryOrchestrator,
+  requireCsrfProtection,
+  requireRecipientAuth,
+  requireResourceOwner,
+  requireTrustedOrigin,
+} from "@/core";
 import { mapOrchestrationError, parseStrictJsonObject } from "../error-response";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const recipient = request.nextUrl.searchParams.get("recipient")?.trim() || undefined;
   const status = request.nextUrl.searchParams.get("status")?.trim() || undefined;
   try {
+    const session = await requireRecipientAuth(request);
+    await enforceRateLimit(request, { category: "ATTEMPT_MUTATION", session });
     const attempts = await getRecoveryOrchestrator().listAttempts({
-      recipientPublicKey: recipient,
+      recipientPublicKey: session.publicKey,
+      sessionId: session.sessionId,
       status,
     });
     return NextResponse.json(
       {
-        persistenceMode: "EPHEMERAL_IN_MEMORY_DEV",
+        persistenceMode: "POSTGRESQL",
         attempts,
       },
       { status: 200 },
@@ -25,52 +35,76 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const body = await parseStrictJsonObject(request, [
-    "sessionId",
-    "idempotencyKey",
-    "quoteId",
-    "recipientPublicKey",
-    "balanceId",
-    "assetCode",
-    "assetIssuer",
-  ]);
-  if (body instanceof NextResponse) return body;
-
-  const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"].trim() : "";
-  const idempotencyKey =
-    typeof body["idempotencyKey"] === "string" ? body["idempotencyKey"].trim() : "";
-  const quoteId = typeof body["quoteId"] === "string" ? body["quoteId"].trim() : "";
-  const recipientPublicKey =
-    typeof body["recipientPublicKey"] === "string" ? body["recipientPublicKey"].trim() : "";
-  const balanceId = typeof body["balanceId"] === "string" ? body["balanceId"].trim() : "";
-  const assetCode = typeof body["assetCode"] === "string" ? body["assetCode"].trim() : "";
-  const assetIssuer = typeof body["assetIssuer"] === "string" ? body["assetIssuer"].trim() : "";
-
-  if (
-    !sessionId ||
-    !idempotencyKey ||
-    !quoteId ||
-    !recipientPublicKey ||
-    !balanceId ||
-    !assetCode ||
-    !assetIssuer
-  ) {
-    return NextResponse.json(
-      {
-        error: {
-          code: "INVALID_REQUEST",
-          message:
-            "Fields sessionId, idempotencyKey, quoteId, recipientPublicKey, balanceId, assetCode, and assetIssuer are required.",
-          retryable: false,
-        },
-      },
-      { status: 400 },
-    );
-  }
-
   try {
-    const attempt = await getRecoveryOrchestrator().acceptQuoteAndCreateAttempt({
-      sessionId,
+    requireTrustedOrigin(request);
+    const session = await requireRecipientAuth(request);
+    requireCsrfProtection(request, session);
+    await enforceRateLimit(request, { category: "ATTEMPT_MUTATION", session });
+
+    const body = await parseStrictJsonObject(request, [
+      "sessionId",
+      "idempotencyKey",
+      "quoteId",
+      "recipientPublicKey",
+      "balanceId",
+      "assetCode",
+      "assetIssuer",
+    ]);
+    if (body instanceof NextResponse) return body;
+
+    const suppliedSessionId = typeof body["sessionId"] === "string" ? body["sessionId"].trim() : "";
+    if (suppliedSessionId && suppliedSessionId !== session.sessionId) {
+      throw new CoreOrchestrationError(
+        "FORBIDDEN",
+        "Client-supplied sessionId does not match authenticated session.",
+        { httpStatus: 403 },
+      );
+    }
+
+    const idempotencyKey =
+      typeof body["idempotencyKey"] === "string" ? body["idempotencyKey"].trim() : "";
+    const quoteId = typeof body["quoteId"] === "string" ? body["quoteId"].trim() : "";
+    const recipientPublicKey =
+      typeof body["recipientPublicKey"] === "string" ? body["recipientPublicKey"].trim() : "";
+    const balanceId = typeof body["balanceId"] === "string" ? body["balanceId"].trim() : "";
+    const assetCode = typeof body["assetCode"] === "string" ? body["assetCode"].trim() : "";
+    const assetIssuer = typeof body["assetIssuer"] === "string" ? body["assetIssuer"].trim() : "";
+
+    if (
+      !idempotencyKey ||
+      !quoteId ||
+      !recipientPublicKey ||
+      !balanceId ||
+      !assetCode ||
+      !assetIssuer
+    ) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "INVALID_REQUEST",
+            message:
+              "Fields idempotencyKey, quoteId, recipientPublicKey, balanceId, assetCode, and assetIssuer are required.",
+            retryable: false,
+          },
+        },
+        { status: 400 },
+      );
+    }
+
+    if (recipientPublicKey !== session.publicKey) {
+      throw new CoreOrchestrationError(
+        "RESOURCE_OWNERSHIP_MISMATCH",
+        "Authenticated wallet public key does not match recipientPublicKey.",
+        { httpStatus: 403 },
+      );
+    }
+
+    const orchestrator = getRecoveryOrchestrator();
+    const quote = await orchestrator.getQuote(quoteId);
+    requireResourceOwner(session, quote);
+
+    const attempt = await orchestrator.acceptQuoteAndCreateAttempt({
+      sessionId: session.sessionId,
       idempotencyKey,
       quoteId,
       expected: { recipientPublicKey, balanceId, assetCode, assetIssuer },

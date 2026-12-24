@@ -45,11 +45,23 @@ export interface SignedTransactionResult {
   readonly signerAddress?: string | undefined;
 }
 
+export interface SignMessageRequest {
+  readonly message: string;
+  readonly networkPassphrase: string;
+  readonly address?: string | undefined;
+}
+
+export interface SignedMessageResult {
+  readonly signedMessage: string;
+  readonly signerAddress?: string | undefined;
+}
+
 export interface WalletAdapter {
   connect(): Promise<WalletConnectionState>;
   disconnect(): Promise<void>;
   getConnectedAccount(): Promise<WalletConnectionState>;
   verifyTestnetNetwork(): Promise<void>;
   signTransaction(request: SignTransactionRequest): Promise<SignedTransactionResult>;
+  signMessage?(request: SignMessageRequest): Promise<SignedMessageResult>;
   onAccountChange?(callback: (publicKey: string | null) => void): () => void;
 }

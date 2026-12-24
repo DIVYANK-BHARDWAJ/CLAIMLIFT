@@ -38,17 +38,6 @@ const LIFECYCLE_STEPS: readonly AttemptStatus[] = [
   "CONFIRMED",
 ];
 
-function getSessionId(): string {
-  if (typeof window === "undefined") return "ssr";
-  const key = "claimlift_session_id";
-  let existing = window.sessionStorage.getItem(key);
-  if (!existing) {
-    existing = `sess_${crypto.randomUUID()}`;
-    window.sessionStorage.setItem(key, existing);
-  }
-  return existing;
-}
-
 function useExpiryCountdown(expiresAt: string | null): string | null {
   const [nowMs, setNowMs] = useState<number | null>(null);
 
@@ -118,17 +107,35 @@ export function RecoveryWorkspace() {
     setReceipt(null);
 
     try {
+      let activeSession = wallet.authSession;
+      if (!activeSession || activeSession.publicKey !== accountId) {
+        activeSession = await wallet.authenticate();
+      }
+      if (!activeSession) {
+        setError({
+          code: "AUTH_REQUIRED",
+          message: "Authenticate with your Stellar Testnet wallet to request a quote.",
+        });
+        return;
+      }
+
       const response = await fetch("/api/v1/quotes", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(activeSession.csrfToken ? { "x-csrf-token": activeSession.csrfToken } : {}),
+        },
+        credentials: "same-origin",
         body: JSON.stringify({
-          sessionId: getSessionId(),
           accountId,
           balanceId: balanceId.trim(),
         }),
       });
       const data = (await response.json()) as StoredRecoveryQuote & ApiErrorShape;
       if (!response.ok) {
+        if (response.status === 401) {
+          wallet.clearAuthSession();
+        }
         setError({
           code: data.error?.code ?? "QUOTE_FAILED",
           message: data.error?.message ?? "Unable to create recovery quote.",
@@ -152,11 +159,15 @@ export function RecoveryWorkspace() {
     setError(null);
 
     try {
+      const csrfHeaders: Record<string, string> = wallet.authSession?.csrfToken
+        ? { "x-csrf-token": wallet.authSession.csrfToken }
+        : {};
+
       const createRes = await fetch("/api/v1/attempts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...csrfHeaders },
+        credentials: "same-origin",
         body: JSON.stringify({
-          sessionId: getSessionId(),
           idempotencyKey: `idem_${quote.quoteId}`,
           quoteId: quote.quoteId,
           recipientPublicKey: quote.recipientPublicKey,
@@ -177,6 +188,8 @@ export function RecoveryWorkspace() {
 
       const draftRes = await fetch(`/api/v1/attempts/${created.attemptId}/draft`, {
         method: "POST",
+        headers: csrfHeaders,
+        credentials: "same-origin",
       });
       const drafted = (await draftRes.json()) as StoredRecoveryAttempt & ApiErrorShape;
       if (!draftRes.ok) {
@@ -208,7 +221,13 @@ export function RecoveryWorkspace() {
 
       const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/sign`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(wallet.authSession?.csrfToken
+            ? { "x-csrf-token": wallet.authSession.csrfToken }
+            : {}),
+        },
+        credentials: "same-origin",
         body: JSON.stringify({
           signedTxXdr: signed.signedTxXdr,
           networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
@@ -241,6 +260,10 @@ export function RecoveryWorkspace() {
     try {
       const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/${mode}`, {
         method: "POST",
+        headers: wallet.authSession?.csrfToken
+          ? { "x-csrf-token": wallet.authSession.csrfToken }
+          : {},
+        credentials: "same-origin",
       });
       const data = (await res.json()) as {
         attempt?: StoredRecoveryAttempt;
@@ -276,7 +299,13 @@ export function RecoveryWorkspace() {
     try {
       const res = await fetch(`/api/v1/attempts/${attempt.attemptId}/cancel`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(wallet.authSession?.csrfToken
+            ? { "x-csrf-token": wallet.authSession.csrfToken }
+            : {}),
+        },
+        credentials: "same-origin",
         body: JSON.stringify({ reason: "Cancelled by user in recovery workspace." }),
       });
       const data = (await res.json()) as StoredRecoveryAttempt & ApiErrorShape;
