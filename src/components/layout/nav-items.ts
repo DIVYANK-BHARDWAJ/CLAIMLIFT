@@ -1,12 +1,18 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowLeftRight, FileCheck2, History, LayoutDashboard, SearchCode } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Code2,
+  FileCheck2,
+  History,
+  LayoutDashboard,
+  SearchCode,
+} from "lucide-react";
 
 export interface NavItem {
   readonly label: string;
   readonly href: string;
   readonly icon: LucideIcon;
   readonly description: string;
-  readonly milestone?: string | undefined;
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -39,5 +45,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     href: "/receipts",
     icon: FileCheck2,
     description: "Independent ledger-level verification",
+  },
+  {
+    label: "Developers",
+    href: "/developers",
+    icon: Code2,
+    description: "API contracts, ports and Testnet configuration",
   },
 ] as const;
