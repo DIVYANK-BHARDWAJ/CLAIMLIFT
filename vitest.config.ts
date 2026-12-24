@@ -7,6 +7,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     exclude: ["node_modules", ".next"],
     globals: false,
+    fileParallelism: false,
   },
   resolve: {
     alias: {

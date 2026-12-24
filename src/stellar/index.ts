@@ -70,6 +70,7 @@ export {
 } from "./normalizers";
 
 export {
+  checkLedgerFreshness,
   DEFAULT_MAX_LEDGER_AGE_SECONDS,
   inspectAccountClaims,
   inspectSingleClaim,

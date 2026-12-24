@@ -13,10 +13,14 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
     "check": "npm run lint && npm run typecheck && npm run format:check && npm run test"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.8.0",
+    "@prisma/client": "^6.19.3",
     "@stellar/stellar-sdk": "^17.5.0",
     "clsx": "^2.1.1",
     "lucide-react": "^0.577.0",
@@ -33,6 +37,7 @@
     "eslint": "^9.39.0",
     "eslint-config-next": "^16.2.0",
     "prettier": "^3.6.0",
+    "prisma": "^6.19.3",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0"

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isCoreOrchestrationError, RateLimitExceededError } from "@/core";
 import { isDomainError } from "@/domain";
 import { isStellarAdapterError } from "@/stellar";
 
@@ -11,6 +12,35 @@ export interface ApiErrorBody {
 }
 
 export function mapInspectionErrorToResponse(error: unknown): NextResponse<ApiErrorBody> {
+  if (error instanceof RateLimitExceededError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: error.code,
+          message: error.message,
+          retryable: error.retryable,
+        },
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      },
+    );
+  }
+
+  if (isCoreOrchestrationError(error)) {
+    return NextResponse.json(
+      {
+        error: {
+          code: error.code,
+          message: error.message,
+          retryable: error.retryable,
+        },
+      },
+      { status: error.httpStatus },
+    );
+  }
+
   if (isStellarAdapterError(error)) {
     const status =
       error.code === "INVALID_PUBLIC_KEY" || error.code === "INVALID_BALANCE_ID"

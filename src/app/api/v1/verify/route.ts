@@ -1,10 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { enforceRateLimit } from "@/core";
 import { verifyTransactionOnTestnet } from "@/stellar";
 import { mapOrchestrationError, parseStrictJsonObject } from "../error-response";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  try {
+    await enforceRateLimit(request, { category: "RECEIPT_VERIFY" });
+  } catch (error) {
+    return mapOrchestrationError(error);
+  }
   const body = await parseStrictJsonObject(request, [
     "txHash",
     "expectedBalanceId",

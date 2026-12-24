@@ -44,6 +44,9 @@ export interface LedgerTransactionLookupResult {
   readonly ledgerSequence: number | null;
   readonly envelopeXdr: string | null;
   readonly feeChargedStroops: string | null;
+  readonly actualClaimedStroops?: string | null | undefined;
+  readonly actualXlmFundedStroops?: string | null | undefined;
+  readonly actualProviderCompensationStroops?: string | null | undefined;
 }
 
 export interface StellarSubmitterPort {

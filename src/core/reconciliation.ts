@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Horizon, TransactionBuilder } from "@stellar/stellar-sdk";
+import { getSubmissionTimeoutConfig } from "@/config/env";
 import {
   transitionRecoveryAttempt,
   type ReceiptOperationCheck,
@@ -7,12 +8,15 @@ import {
   type RecoveryReceipt,
 } from "@/domain";
 import {
+  assertTransactionSignedBy,
+  decimalToStroops,
   resolveTestnetConfig,
   TESTNET_PASSPHRASE,
   verifyCanonicalRecoveryTransaction,
 } from "@/stellar";
 import { quoteToExpectedTerms } from "./dual-sig-coordinator";
 import { CoreOrchestrationError } from "./errors";
+import { redactSensitiveString } from "./logger";
 import type {
   AttemptRepository,
   HorizonSubmissionOutcome,
@@ -22,12 +26,43 @@ import type {
   StoredRecoveryAttempt,
 } from "./ports";
 
+async function withSubmissionTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new CoreOrchestrationError(
+          "SUBMISSION_TIMEOUT",
+          `Stellar Testnet ${label} timed out after ${timeoutMs}ms.`,
+          { httpStatus: 504, retryable: true },
+        ),
+      );
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * Live Stellar Testnet transaction submitter & hash-lookup adapter.
  * Strictly refuses Mainnet endpoints and non-Testnet passphrases.
  */
-export function createHorizonTestnetSubmitter(): StellarSubmitterPort {
+export function createHorizonTestnetSubmitter(options?: {
+  readonly submissionTimeoutMs?: number | undefined;
+}): StellarSubmitterPort {
   const config = resolveTestnetConfig();
+  const submissionTimeoutMs =
+    options?.submissionTimeoutMs ?? getSubmissionTimeoutConfig().submissionTimeoutMs;
   const server = new Horizon.Server(config.horizonUrl, { allowHttp: false });
 
   return {
@@ -36,7 +71,11 @@ export function createHorizonTestnetSubmitter(): StellarSubmitterPort {
       const expectedHash = Buffer.from(tx.hash()).toString("hex");
 
       try {
-        const result = await server.submitTransaction(tx);
+        const result = await withSubmissionTimeout(
+          server.submitTransaction(tx),
+          submissionTimeoutMs,
+          "transaction submission",
+        );
         return {
           outcome: "SUBMITTED",
           txHash: result.hash ?? expectedHash,
@@ -44,7 +83,18 @@ export function createHorizonTestnetSubmitter(): StellarSubmitterPort {
           errorMessage: null,
         };
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Transaction submission failed.";
+        if (error instanceof CoreOrchestrationError && error.code === "SUBMISSION_TIMEOUT") {
+          return {
+            outcome: "TIMEOUT",
+            txHash: expectedHash,
+            ledgerSequence: null,
+            errorMessage: error.message,
+          };
+        }
+
+        const msg = redactSensitiveString(
+          error instanceof Error ? error.message : "Transaction submission failed.",
+        );
         const status =
           typeof error === "object" && error !== null
             ? (error as { response?: { status?: unknown } }).response?.status
@@ -71,7 +121,43 @@ export function createHorizonTestnetSubmitter(): StellarSubmitterPort {
 
     async lookupTransactionByHash(txHash: string): Promise<LedgerTransactionLookupResult> {
       try {
-        const tx = await server.transactions().transaction(txHash).call();
+        const tx = await withSubmissionTimeout(
+          server.transactions().transaction(txHash).call(),
+          config.timeoutMs,
+          "transaction lookup",
+        );
+
+        let actualClaimedStroops: string | null = null;
+        let actualXlmFundedStroops: string | null = null;
+        let actualProviderCompensationStroops: string | null = null;
+
+        if (tx.successful) {
+          try {
+            const effectsPage = await withSubmissionTimeout(
+              server.effects().forTransaction(txHash).limit(50).call(),
+              config.timeoutMs,
+              "effects lookup",
+            );
+            for (const eff of effectsPage.records) {
+              const rec = eff as unknown as Record<string, unknown>;
+              if (
+                rec["type"] === "claimable_balance_claimed" &&
+                typeof rec["amount"] === "string"
+              ) {
+                actualClaimedStroops = decimalToStroops(rec["amount"]);
+              } else if (rec["type"] === "account_credited" && typeof rec["amount"] === "string") {
+                if (rec["asset_type"] === "native") {
+                  actualXlmFundedStroops = decimalToStroops(rec["amount"]);
+                } else {
+                  actualProviderCompensationStroops = decimalToStroops(rec["amount"]);
+                }
+              }
+            }
+          } catch {
+            // If effects endpoint is temporarily unavailable, envelope verification still governs.
+          }
+        }
+
         return {
           found: true,
           successful: Boolean(tx.successful),
@@ -79,6 +165,9 @@ export function createHorizonTestnetSubmitter(): StellarSubmitterPort {
           ledgerSequence: typeof tx.ledger_attr === "number" ? tx.ledger_attr : null,
           envelopeXdr: tx.envelope_xdr ?? null,
           feeChargedStroops: tx.fee_charged !== undefined ? String(tx.fee_charged) : null,
+          actualClaimedStroops,
+          actualXlmFundedStroops,
+          actualProviderCompensationStroops,
         };
       } catch (error) {
         const status =
@@ -109,36 +198,46 @@ function buildVerifiedReceipt(input: {
   readonly attempt: StoredRecoveryAttempt;
   readonly quote: RecoveryQuote;
   readonly lookup: LedgerTransactionLookupResult;
+  readonly verificationStatus: RecoveryReceipt["verificationStatus"];
   readonly verifiedAt: string;
 }): RecoveryReceipt {
+  const actualGross =
+    input.lookup.actualClaimedStroops ?? input.quote.breakdown.grossClaimAmountStroops;
+  const actualComp =
+    input.lookup.actualProviderCompensationStroops ??
+    input.quote.breakdown.providerCompensationStroops;
+  const actualXlm = input.lookup.actualXlmFundedStroops ?? input.quote.breakdown.xlmFundingStroops;
+  const actualNet = (BigInt(actualGross) - BigInt(actualComp)).toString();
+  const matched = input.verificationStatus === "VERIFIED";
+
   const operationChecks: readonly ReceiptOperationCheck[] = [
     {
       index: 0,
       operationType: "PAYMENT_XLM_TO_RECIPIENT",
       sourceAccount: input.quote.providerPublicKey,
-      matched: true,
-      detail: `Verified outright transfer of ${input.quote.breakdown.xlmFundingStroops} stroops XLM to recipient.`,
+      matched,
+      detail: `Actual transfer of ${actualXlm} stroops XLM to recipient (expected ${input.quote.breakdown.xlmFundingStroops}).`,
     },
     {
       index: 1,
       operationType: "CHANGE_TRUST",
       sourceAccount: input.quote.recipientPublicKey,
-      matched: true,
-      detail: `Verified trustline creation for ${input.quote.asset.code}:${input.quote.asset.issuer}.`,
+      matched,
+      detail: `Trustline creation for ${input.quote.asset.code}:${input.quote.asset.issuer}.`,
     },
     {
       index: 2,
       operationType: "CLAIM_CLAIMABLE_BALANCE",
       sourceAccount: input.quote.recipientPublicKey,
-      matched: true,
-      detail: `Verified claim of balance ${input.quote.balanceId}.`,
+      matched,
+      detail: `Actual claimed ${actualGross} stroops from balance ${input.quote.balanceId}.`,
     },
     {
       index: 3,
       operationType: "PAYMENT_ASSET_TO_PROVIDER",
       sourceAccount: input.quote.recipientPublicKey,
-      matched: true,
-      detail: `Verified compensation payment of ${input.quote.breakdown.providerCompensationStroops} stroops ${input.quote.asset.code}.`,
+      matched,
+      detail: `Actual compensation payment of ${actualComp} stroops ${input.quote.asset.code} (expected ${input.quote.breakdown.providerCompensationStroops}).`,
     },
   ];
 
@@ -154,11 +253,11 @@ function buildVerifiedReceipt(input: {
     providerPublicKey: input.quote.providerPublicKey,
     ledgerSequence: input.lookup.ledgerSequence ?? 0,
     verifiedAt: input.verifiedAt,
-    verificationStatus: "VERIFIED",
-    actualGrossClaimedStroops: input.quote.breakdown.grossClaimAmountStroops,
-    actualProviderCompensationStroops: input.quote.breakdown.providerCompensationStroops,
-    actualRecipientNetStroops: input.quote.breakdown.expectedNetAssetAmountStroops,
-    actualXlmFundedStroops: input.quote.breakdown.xlmFundingStroops,
+    verificationStatus: input.verificationStatus,
+    actualGrossClaimedStroops: actualGross,
+    actualProviderCompensationStroops: actualComp,
+    actualRecipientNetStroops: actualNet,
+    actualXlmFundedStroops: actualXlm,
     actualNetworkFeeStroops:
       input.lookup.feeChargedStroops ?? input.quote.breakdown.estimatedNetworkFeeStroops,
     operationChecks,
@@ -174,7 +273,8 @@ export interface ReconcileResult {
  * Hash-first reconciliation:
  * - Looks up `attempt.expectedTxHash` on the Stellar Testnet ledger.
  * - Never blindly resubmits.
- * - Never marks CONFIRMED without independently decoding and verifying ledger effects.
+ * - Never marks CONFIRMED without independently decoding envelope XDR, verifying both signers,
+ *   and comparing actual ledger effects against expected terms.
  */
 export async function reconcileAttemptByHash(deps: {
   readonly attempt: StoredRecoveryAttempt;
@@ -237,22 +337,82 @@ export async function reconcileAttemptByHash(deps: {
     );
   }
 
-  const verified = verifyCanonicalRecoveryTransaction(
-    lookup.envelopeXdr,
-    quoteToExpectedTerms(deps.quote),
-  );
-  if (verified.txHashHex !== deps.attempt.expectedTxHash) {
-    throw new CoreOrchestrationError(
-      "SETTLEMENT_MISMATCH",
-      "Ledger transaction hash does not match the attempt's expected transaction hash.",
-      { httpStatus: 409 },
+  let mismatchReason: string | null = null;
+  try {
+    const verified = verifyCanonicalRecoveryTransaction(
+      lookup.envelopeXdr,
+      quoteToExpectedTerms(deps.quote),
     );
+    if (verified.txHashHex !== deps.attempt.expectedTxHash) {
+      mismatchReason = "Ledger transaction hash does not match expected transaction hash.";
+    } else {
+      assertTransactionSignedBy(
+        lookup.envelopeXdr,
+        deps.quote.recipientPublicKey,
+        TESTNET_PASSPHRASE,
+      );
+      assertTransactionSignedBy(
+        lookup.envelopeXdr,
+        deps.quote.providerPublicKey,
+        TESTNET_PASSPHRASE,
+      );
+    }
+  } catch (err) {
+    mismatchReason = err instanceof Error ? err.message : "Ledger envelope verification failed.";
+  }
+
+  // Verify actual ledger effects match expected quote terms when present.
+  if (!mismatchReason) {
+    if (
+      lookup.actualClaimedStroops &&
+      lookup.actualClaimedStroops !== deps.quote.breakdown.grossClaimAmountStroops
+    ) {
+      mismatchReason = `Actual claimed amount (${lookup.actualClaimedStroops}) differs from expected (${deps.quote.breakdown.grossClaimAmountStroops}).`;
+    } else if (
+      lookup.actualXlmFundedStroops &&
+      lookup.actualXlmFundedStroops !== deps.quote.breakdown.xlmFundingStroops
+    ) {
+      mismatchReason = `Actual XLM funded (${lookup.actualXlmFundedStroops}) differs from expected (${deps.quote.breakdown.xlmFundingStroops}).`;
+    } else if (
+      lookup.actualProviderCompensationStroops &&
+      lookup.actualProviderCompensationStroops !== deps.quote.breakdown.providerCompensationStroops
+    ) {
+      mismatchReason = `Actual provider compensation (${lookup.actualProviderCompensationStroops}) differs from expected (${deps.quote.breakdown.providerCompensationStroops}).`;
+    }
+  }
+
+  if (mismatchReason) {
+    const mismatchReceipt = buildVerifiedReceipt({
+      attempt: deps.attempt,
+      quote: deps.quote,
+      lookup,
+      verificationStatus: "MISMATCH",
+      verifiedAt: deps.now,
+    });
+    await deps.receipts.save(mismatchReceipt);
+
+    const failed = {
+      ...transitionRecoveryAttempt(deps.attempt, {
+        to: "FAILED",
+        reason: mismatchReason,
+        actor: "RECONCILER",
+        timestamp: deps.now,
+        ledgerSequence: lookup.ledgerSequence,
+        lastErrorCode: "SETTLEMENT_MISMATCH",
+      }),
+      draftTxXdr: deps.attempt.draftTxXdr,
+      recipientSignedTxXdr: deps.attempt.recipientSignedTxXdr,
+      signedTxXdr: deps.attempt.signedTxXdr,
+    };
+    await deps.attempts.save(failed);
+    return { attempt: failed, receipt: mismatchReceipt };
   }
 
   const receipt = buildVerifiedReceipt({
     attempt: deps.attempt,
     quote: deps.quote,
     lookup,
+    verificationStatus: "VERIFIED",
     verifiedAt: deps.now,
   });
   await deps.receipts.save(receipt);
@@ -260,7 +420,7 @@ export async function reconcileAttemptByHash(deps: {
   const confirmed = {
     ...transitionRecoveryAttempt(deps.attempt, {
       to: "CONFIRMED",
-      reason: "Transaction outcome independently verified on Stellar Testnet ledger.",
+      reason: "Transaction outcome and ledger effects independently verified on Stellar Testnet.",
       actor: "RECONCILER",
       timestamp: deps.now,
       ledgerSequence: lookup.ledgerSequence,

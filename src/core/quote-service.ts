@@ -6,6 +6,9 @@ import type { ProviderCatalogPort, QuoteRepository, StoredRecoveryQuote } from "
 export interface QuoteServiceDeps {
   readonly quotes: QuoteRepository;
   readonly providerCatalog: ProviderCatalogPort;
+  readonly createQuoteWithReservationTx?:
+    ((quote: StoredRecoveryQuote) => Promise<void>) | undefined;
+  readonly onQuoteReleased?: ((quoteId: string, reason: string) => Promise<unknown>) | undefined;
   readonly now?: (() => Date) | undefined;
 }
 
@@ -86,17 +89,47 @@ export function createQuoteService(deps: QuoteServiceDeps) {
 
   return {
     async createQuote(input: CreateQuoteInput): Promise<StoredRecoveryQuote> {
-      const eligibility = evaluateRecoveryEligibility(input.snapshot);
+      if (!input.snapshot.observation.isFresh) {
+        throw new CoreOrchestrationError(
+          "LEDGER_STALE",
+          "Stellar Testnet ledger snapshot is stale. Refresh before requesting a quote.",
+          { httpStatus: 503, retryable: true },
+        );
+      }
 
-      if (eligibility.disposition !== "ELIGIBLE" || !eligibility.providerFundedRoutePermitted) {
+      // First check non-provider rules (network, ledger completeness, claim lifecycle, account).
+      const preCheckSnapshot: ClaimSnapshot = input.snapshot.provider.available
+        ? input.snapshot
+        : {
+            ...input.snapshot,
+            provider: {
+              available: true,
+              providerId: "pending-lookup",
+              supportsAsset: true,
+              hasSufficientInventory: true,
+              minClaimAmountStroops: null,
+              maxClaimAmountStroops: null,
+              xlmFundingStroops: null,
+              quotePolicyVersion: null,
+            },
+          };
+
+      const preEligibility = evaluateRecoveryEligibility(preCheckSnapshot);
+      if (
+        preEligibility.disposition !== "ELIGIBLE" ||
+        !preEligibility.providerFundedRoutePermitted
+      ) {
         throw new CoreOrchestrationError(
           "NOT_ELIGIBLE",
-          `Claim is not eligible for a provider-funded recovery quote (${eligibility.disposition}: ${eligibility.reasonCode}).`,
+          `Claim is not eligible for a provider-funded recovery quote (${preEligibility.disposition}: ${preEligibility.reasonCode}).`,
           { httpStatus: 409 },
         );
       }
 
-      const offer = await deps.providerCatalog.getQuoteOfferForClaim(input.snapshot, eligibility);
+      const offer = await deps.providerCatalog.getQuoteOfferForClaim(
+        input.snapshot,
+        preEligibility,
+      );
       if (offer === null) {
         throw new CoreOrchestrationError(
           "PROVIDER_UNAVAILABLE",
@@ -134,7 +167,11 @@ export function createQuoteService(deps: QuoteServiceDeps) {
         expiresAt: expiresAt.toISOString(),
       };
 
-      await deps.quotes.create(quote);
+      if (deps.createQuoteWithReservationTx) {
+        await deps.createQuoteWithReservationTx(quote);
+      } else {
+        await deps.quotes.create(quote);
+      }
       return quote;
     },
 
@@ -150,6 +187,7 @@ export function createQuoteService(deps: QuoteServiceDeps) {
 
       if (quote.status === "ACTIVE" && isQuoteExpired(quote, getNow())) {
         await deps.quotes.updateStatus(quote.quoteId, "EXPIRED");
+        await deps.onQuoteReleased?.(quote.quoteId, "QUOTE_EXPIRED");
         return { ...quote, status: "EXPIRED" };
       }
 

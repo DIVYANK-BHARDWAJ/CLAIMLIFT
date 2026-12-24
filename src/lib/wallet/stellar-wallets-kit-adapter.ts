@@ -3,7 +3,9 @@
 import { STELLAR_TESTNET_PASSPHRASE } from "@/config/env";
 import {
   WalletAdapterError,
+  type SignedMessageResult,
   type SignedTransactionResult,
+  type SignMessageRequest,
   type SignTransactionRequest,
   type WalletAdapter,
   type WalletConnectionState,
@@ -236,6 +238,45 @@ export function createStellarWalletsKitAdapter(): WalletAdapter {
         throw new WalletAdapterError(
           "WALLET_SIGNING_FAILED",
           "Wallet failed to sign the requested Testnet transaction.",
+          error,
+        );
+      }
+    },
+
+    async signMessage(request: SignMessageRequest): Promise<SignedMessageResult> {
+      if (request.networkPassphrase !== STELLAR_TESTNET_PASSPHRASE) {
+        throw new WalletAdapterError(
+          "WALLET_WRONG_NETWORK",
+          "Refusing to sign a message for a non-Testnet network passphrase.",
+        );
+      }
+
+      const { kit } = await ensureKitInitialized();
+      const networkInfo = await kit.getNetwork();
+      if (networkInfo.networkPassphrase !== STELLAR_TESTNET_PASSPHRASE) {
+        throw new WalletAdapterError(
+          "WALLET_WRONG_NETWORK",
+          `Connected wallet is on "${networkInfo.network}". Switch to Stellar Testnet before signing.`,
+        );
+      }
+
+      try {
+        return await kit.signMessage(request.message, {
+          networkPassphrase: request.networkPassphrase,
+          ...(request.address !== undefined ? { address: request.address } : {}),
+        });
+      } catch (error) {
+        if (error instanceof WalletAdapterError) throw error;
+        if (isUserRejection(error)) {
+          throw new WalletAdapterError(
+            "WALLET_USER_REJECTED",
+            "Message signing was rejected in the wallet.",
+            error,
+          );
+        }
+        throw new WalletAdapterError(
+          "WALLET_SIGNING_FAILED",
+          "Wallet failed to sign the authentication challenge.",
           error,
         );
       }

@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
-import { isCoreOrchestrationError } from "@/core";
+import { isCoreOrchestrationError, RateLimitExceededError } from "@/core";
 import { isDomainError } from "@/domain";
 import { isStellarAdapterError } from "@/stellar";
 
 export function mapOrchestrationError(error: unknown) {
+  if (error instanceof RateLimitExceededError) {
+    return NextResponse.json(
+      { error: { code: error.code, message: error.message, retryable: error.retryable } },
+      {
+        status: 429,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      },
+    );
+  }
+
   if (isCoreOrchestrationError(error)) {
     return NextResponse.json(
       { error: { code: error.code, message: error.message, retryable: error.retryable } },

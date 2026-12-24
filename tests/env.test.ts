@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   getPublicNetworkConfig,
+  getServerDatabaseConfig,
   STELLAR_TESTNET_HORIZON_URL,
   STELLAR_TESTNET_PASSPHRASE,
 } from "@/config/env";
@@ -46,5 +47,22 @@ describe("truncateMiddle", () => {
 
   it("returns short values unchanged", () => {
     expect(truncateMiddle("TLIFT")).toBe("TLIFT");
+  });
+});
+
+describe("getServerDatabaseConfig", () => {
+  it("fails closed when DATABASE_URL is missing", () => {
+    delete process.env["DATABASE_URL"];
+    expect(() => getServerDatabaseConfig()).toThrow(/DATABASE_URL is required/i);
+  });
+
+  it("rejects non-postgres connection strings", () => {
+    process.env["DATABASE_URL"] = "mysql://user:pass@localhost:3306/db";
+    expect(() => getServerDatabaseConfig()).toThrow(/postgres/i);
+  });
+
+  it("accepts a valid postgresql URL", () => {
+    process.env["DATABASE_URL"] = "postgresql://postgres:postgres@localhost:5432/claimlift_test";
+    expect(getServerDatabaseConfig().databaseUrl).toContain("postgresql://");
   });
 });

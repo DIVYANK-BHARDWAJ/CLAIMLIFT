@@ -1,3 +1,4 @@
+import { getLedgerFreshnessConfig } from "@/config/env";
 import { evaluateRecoveryEligibility, type EligibilityResult } from "@/domain";
 import { StellarAdapterError } from "./errors";
 import {
@@ -44,10 +45,14 @@ export interface AccountInspectionResponse {
   readonly claims: readonly InspectedClaimItem[];
 }
 
-function checkLedgerFreshness(closedAt: string, maxAgeSeconds: number): boolean {
+export function checkLedgerFreshness(
+  closedAt: string,
+  maxAgeSeconds = getLedgerFreshnessConfig().maxLedgerAgeSeconds,
+  nowMs = Date.now(),
+): boolean {
   const closedMs = Date.parse(closedAt);
   if (Number.isNaN(closedMs)) return false;
-  const ageSeconds = (Date.now() - closedMs) / 1000;
+  const ageSeconds = (nowMs - closedMs) / 1000;
   return ageSeconds <= maxAgeSeconds;
 }
 

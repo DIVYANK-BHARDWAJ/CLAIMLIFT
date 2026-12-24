@@ -1,13 +1,28 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getRecoveryOrchestrator } from "@/core";
+import {
+  enforceRateLimit,
+  getRecoveryOrchestrator,
+  requireCsrfProtection,
+  requireRecipientAuth,
+  requireResourceOwner,
+  requireTrustedOrigin,
+} from "@/core";
 import { mapOrchestrationError } from "../../../error-response";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   try {
-    const attempt = await getRecoveryOrchestrator().draftAttemptTransaction(id);
+    requireTrustedOrigin(request);
+    const session = await requireRecipientAuth(request);
+    requireCsrfProtection(request, session);
+    await enforceRateLimit(request, { category: "ATTEMPT_MUTATION", session });
+    const orchestrator = getRecoveryOrchestrator();
+    const existing = await orchestrator.getAttempt(id);
+    requireResourceOwner(session, existing);
+
+    const attempt = await orchestrator.draftAttemptTransaction(id);
     return NextResponse.json(attempt, { status: 200 });
   } catch (error) {
     return mapOrchestrationError(error);

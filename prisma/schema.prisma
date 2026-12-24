@@ -1,0 +1,339 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Provider {
+  id              String              @id
+  publicKey       String              @unique @map("public_key")
+  network         String              @default("TESTNET")
+  supportedAssets Json                @map("supported_assets")
+  status          String              @default("ACTIVE")
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+  inventories     ProviderInventory[]
+  quotes          Quote[]
+
+  @@index([network, status])
+  @@map("providers")
+}
+
+model ProviderInventory {
+  id                    String    @id
+  providerId            String    @map("provider_id")
+  network               String    @default("TESTNET")
+  assetCode             String    @map("asset_code")
+  assetIssuer           String?   @map("asset_issuer")
+  availableAmountStroops BigInt   @map("available_amount_stroops")
+  reservedAmountStroops BigInt    @default(0) @map("reserved_amount_stroops")
+  minClaimAmountStroops BigInt    @map("min_claim_amount_stroops")
+  maxClaimAmountStroops BigInt    @map("max_claim_amount_stroops")
+  status                String    @default("ACTIVE")
+  leaseOwner            String?   @map("lease_owner")
+  leaseExpiresAt        DateTime? @map("lease_expires_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  provider     Provider               @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  reservations InventoryReservation[]
+
+  @@unique([providerId, network, assetCode, assetIssuer])
+  @@index([providerId, status])
+  @@map("provider_inventories")
+}
+
+model InventoryReservation {
+  id            String    @id
+  inventoryId   String    @map("inventory_id")
+  quoteId       String    @unique @map("quote_id")
+  attemptId     String?   @unique @map("attempt_id")
+  amountStroops BigInt    @map("amount_stroops")
+  status        String    @default("RESERVED")
+  expiresAt     DateTime  @map("expires_at")
+  releasedAt    DateTime? @map("released_at")
+  consumedAt    DateTime? @map("consumed_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  inventory ProviderInventory @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  quote     Quote             @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+
+  @@index([inventoryId, status])
+  @@index([status, expiresAt])
+  @@map("inventory_reservations")
+}
+
+model ClaimSnapshot {
+  id                String              @id
+  network           String
+  balanceId         String              @map("balance_id")
+  assetCode         String              @map("asset_code")
+  assetIssuer       String              @map("asset_issuer")
+  claimantPublicKey String              @map("claimant_public_key")
+  amountStroops     BigInt              @map("amount_stroops")
+  claimWindow       Json                @map("claim_window")
+  ledgerSequence    Int                 @map("ledger_sequence")
+  observedAt        DateTime            @map("observed_at")
+  snapshotHash      String              @map("snapshot_hash")
+  rawSnapshot       Json                @map("raw_snapshot")
+  createdAt         DateTime            @default(now()) @map("created_at")
+  eligibilityResults EligibilityResult[]
+
+  @@index([balanceId, claimantPublicKey])
+  @@index([snapshotHash])
+  @@map("claim_snapshots")
+}
+
+model EligibilityResult {
+  id                          String        @id
+  claimSnapshotId             String        @map("claim_snapshot_id")
+  disposition                 String
+  reasonCodes                 Json          @map("reason_codes")
+  recoveryMethods             Json          @map("recovery_methods")
+  policyVersion               String        @map("policy_version")
+  explanation                 String
+  estimatedRequiredXlmStroops BigInt        @map("estimated_required_xlm_stroops")
+  createdAt                   DateTime      @default(now()) @map("created_at")
+
+  claimSnapshot ClaimSnapshot @relation(fields: [claimSnapshotId], references: [id], onDelete: Restrict)
+
+  @@index([claimSnapshotId])
+  @@map("eligibility_results")
+}
+
+model Quote {
+  id                                   String   @id
+  sessionId                            String   @map("session_id")
+  recipientPublicKey                   String   @map("recipient_public_key")
+  balanceId                            String   @map("balance_id")
+  assetCode                            String   @map("asset_code")
+  assetIssuer                          String   @map("asset_issuer")
+  providerId                           String   @map("provider_id")
+  providerPublicKey                    String   @map("provider_public_key")
+  policyVersion                        String   @map("policy_version")
+  network                              String   @default("TESTNET")
+  fundingMechanism                     String   @default("OUTRIGHT_XLM_TRANSFER") @map("funding_mechanism")
+  grossClaimAmountStroops              BigInt   @map("gross_claim_amount_stroops")
+  xlmFundingStroops                    BigInt   @map("xlm_funding_stroops")
+  providerCompensationStroops          BigInt   @map("provider_compensation_stroops")
+  platformFeeStroops                   BigInt   @map("platform_fee_stroops")
+  estimatedNetworkFeeStroops           BigInt   @map("estimated_network_fee_stroops")
+  trustlineReserveDeltaStroops         BigInt   @map("trustline_reserve_delta_stroops")
+  expectedNetAssetAmountStroops        BigInt   @map("expected_net_asset_amount_stroops")
+  expectedRemainingSpendableXlmStroops BigInt   @map("expected_remaining_spendable_xlm_stroops")
+  status                               String   @default("ACTIVE")
+  expiresAt                            DateTime @map("expires_at")
+  createdAt                            DateTime @default(now()) @map("created_at")
+  updatedAt                            DateTime @updatedAt @map("updated_at")
+
+  providerRef Provider?             @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  attempt     Attempt?
+  reservation InventoryReservation?
+
+  @@index([recipientPublicKey, status])
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("quotes")
+}
+
+model Attempt {
+  id                     String    @id
+  sessionId              String    @map("session_id")
+  quoteId                String    @unique @map("quote_id")
+  recipientPublicKey     String    @map("recipient_public_key")
+  balanceId              String    @map("balance_id")
+  assetCode              String    @map("asset_code")
+  assetIssuer            String    @map("asset_issuer")
+  network                String    @default("TESTNET")
+  status                 String
+  idempotencyKey         String    @map("idempotency_key")
+  requestBodyDigest      String    @map("request_body_digest")
+  txBodyHash             String?   @map("tx_body_hash")
+  expectedTxHash         String?   @unique @map("expected_tx_hash")
+  ledgerSequence         Int?      @map("ledger_sequence")
+  lastErrorCode          String?   @map("last_error_code")
+  reconciliationAttempts Int       @default(0) @map("reconciliation_attempts")
+  draftTxXdr             String?   @map("draft_tx_xdr")
+  recipientSignedTxXdr   String?   @map("recipient_signed_tx_xdr")
+  signedTxXdr            String?   @map("signed_tx_xdr")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+  submittedAt            DateTime? @map("submitted_at")
+  confirmedAt            DateTime? @map("confirmed_at")
+  failedAt               DateTime? @map("failed_at")
+
+  quote              Quote               @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  events             TransactionEvent[]
+  lease              AttemptLease?
+  receipt            Receipt?
+  reconciliationJob  ReconciliationJob?
+  idempotencyRecords IdempotencyRecord[]
+
+  @@index([recipientPublicKey, status])
+  @@index([status, updatedAt])
+  @@index([sessionId])
+  @@map("attempts")
+}
+
+model IdempotencyRecord {
+  id                String   @id @default(cuid())
+  idempotencyKey    String   @map("idempotency_key")
+  endpoint          String
+  sessionId         String   @map("session_id")
+  requestBodyDigest String   @map("request_body_digest")
+  attemptId         String   @map("attempt_id")
+  responseStatus    Int?     @map("response_status")
+  responseBody      Json?    @map("response_body")
+  createdAt         DateTime @default(now()) @map("created_at")
+  expiresAt         DateTime @map("expires_at")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@unique([sessionId, endpoint, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model AttemptLease {
+  id         String    @id @default(cuid())
+  attemptId  String    @unique @map("attempt_id")
+  ownerToken String    @map("owner_token")
+  status     String    @default("ACTIVE")
+  acquiredAt DateTime  @default(now()) @map("acquired_at")
+  expiresAt  DateTime  @map("expires_at")
+  releasedAt DateTime? @map("released_at")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@index([attemptId, expiresAt])
+  @@map("attempt_leases")
+}
+
+model TransactionEvent {
+  id            String   @id @default(cuid())
+  attemptId     String   @map("attempt_id")
+  eventType     String   @map("event_type")
+  previousState String?  @map("previous_state")
+  nextState     String   @map("next_state")
+  actorType     String   @map("actor_type")
+  reason        String
+  safeMetadata  Json?    @map("safe_metadata")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@index([attemptId, createdAt])
+  @@map("transaction_events")
+}
+
+model Receipt {
+  id                                String   @id
+  attemptId                         String   @unique @map("attempt_id")
+  quoteId                           String   @map("quote_id")
+  txHash                            String   @unique @map("tx_hash")
+  network                           String   @default("TESTNET")
+  balanceId                         String   @map("balance_id")
+  assetCode                         String   @map("asset_code")
+  assetIssuer                       String   @map("asset_issuer")
+  recipientPublicKey                String   @map("recipient_public_key")
+  providerPublicKey                 String   @map("provider_public_key")
+  actualGrossClaimedStroops         BigInt   @map("actual_gross_claimed_stroops")
+  actualProviderCompensationStroops BigInt   @map("actual_provider_compensation_stroops")
+  actualRecipientNetStroops         BigInt   @map("actual_recipient_net_stroops")
+  actualXlmFundedStroops            BigInt   @map("actual_xlm_funded_stroops")
+  actualNetworkFeeStroops           BigInt   @map("actual_network_fee_stroops")
+  ledgerSequence                    Int      @map("ledger_sequence")
+  verificationStatus                String   @map("verification_status")
+  operationChecks                   Json     @map("operation_checks")
+  verifiedAt                        DateTime @map("verified_at")
+  createdAt                         DateTime @default(now()) @map("created_at")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@index([recipientPublicKey])
+  @@index([balanceId])
+  @@map("receipts")
+}
+
+model ReconciliationJob {
+  id             String    @id @default(cuid())
+  attemptId      String    @unique @map("attempt_id")
+  expectedTxHash String    @map("expected_tx_hash")
+  status         String    @default("PENDING")
+  attemptCount   Int       @default(0) @map("attempt_count")
+  nextRunAt      DateTime  @default(now()) @map("next_run_at")
+  lockedBy       String?   @map("locked_by")
+  lockedUntil    DateTime? @map("locked_until")
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@index([status, nextRunAt])
+  @@map("reconciliation_jobs")
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorType    String   @map("actor_type")
+  actorId      String?  @map("actor_id")
+  action       String
+  resourceType String   @map("resource_type")
+  resourceId   String   @map("resource_id")
+  safeMetadata Json?    @map("safe_metadata")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([resourceType, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model AuthChallenge {
+  id               String    @id
+  nonce            String    @unique
+  publicKey        String    @map("public_key")
+  network          String    @default("TESTNET")
+  domain           String
+  purpose          String
+  challengeMessage String    @map("challenge_message")
+  issuedAt         DateTime  @map("issued_at")
+  expiresAt        DateTime  @map("expires_at")
+  consumedAt       DateTime? @map("consumed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([publicKey, consumedAt])
+  @@index([expiresAt])
+  @@map("auth_challenges")
+}
+
+model AuthSession {
+  id         String    @id
+  tokenHash  String    @unique @map("token_hash")
+  publicKey  String    @map("public_key")
+  actorType  String    @map("actor_type")
+  providerId String?   @map("provider_id")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+
+  @@index([publicKey, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model RateLimitBucket {
+  bucketKey String   @id @map("bucket_key")
+  count     Int      @default(0)
+  resetAt   DateTime @map("reset_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([resetAt])
+  @@map("rate_limit_buckets")
+}

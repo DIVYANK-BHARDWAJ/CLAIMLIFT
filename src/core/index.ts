@@ -52,3 +52,71 @@ export {
 } from "./dev-adapters/in-memory-stores";
 
 export { getRecoveryOrchestrator } from "./runtime";
+
+export {
+  AUTH_CHALLENGE_TTL_MS,
+  AUTH_SESSION_TTL_MS,
+  createAuthService,
+  DEFAULT_RECIPIENT_AUTH_PURPOSE,
+  getAuthService,
+  hashSessionToken,
+  PROVIDER_AUTH_PURPOSE,
+  type AuthActorType,
+  type AuthPurpose,
+  type AuthService,
+  type AuthSessionContext,
+  type IssuedAuthChallenge,
+} from "./auth";
+
+export {
+  extractSessionToken,
+  requireAuth,
+  requireProviderAuth,
+  requireRecipientAuth,
+  requireResourceOwner,
+  SESSION_COOKIE_NAME,
+  type OwnedResource,
+} from "./auth-middleware";
+
+export { verifyPreSignConditions, type PreSignRecheckDeps } from "./pre-sign-recheck";
+
+export {
+  createStructuredLogger,
+  redactSensitiveString,
+  redactSensitiveValue,
+  type StructuredLogEntry,
+  type StructuredLogger,
+  type StructuredLogLevel,
+} from "./logger";
+
+export {
+  computeRetryBackoffMs,
+  createReconciliationWorker,
+  isRetryableReconciliationError,
+  type ReconciliationWorkerDeps,
+  type WorkerTickSummary,
+} from "./worker";
+
+export {
+  createInMemoryRateLimitStore,
+  enforceRateLimit,
+  extractClientIp,
+  getRateLimitPolicy,
+  getRateLimitStore,
+  RateLimitExceededError,
+  type RateLimitCategory,
+  type RateLimitConsumeResult,
+  type RateLimitPolicy,
+  type RateLimitStore,
+} from "./rate-limit";
+
+export {
+  computeSessionCsrfToken,
+  CSRF_COOKIE_NAME,
+  CSRF_HEADER_NAME,
+  getHealthStatus,
+  requireCsrfProtection,
+  requireOperationalCapability,
+  requireTrustedOrigin,
+  type OperationalCapability,
+} from "./security-middleware";

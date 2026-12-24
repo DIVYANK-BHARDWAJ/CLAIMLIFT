@@ -11,7 +11,13 @@ import {
 } from "@/stellar";
 import { coordinateProviderCoSign, verifyRecipientSignedTransaction } from "./dual-sig-coordinator";
 import { CoreOrchestrationError } from "./errors";
-import { checkIdempotency, recordIdempotency, withAttemptLease } from "./idempotency";
+import {
+  checkIdempotency,
+  computeRequestBodyDigest,
+  recordIdempotency,
+  withAttemptLease,
+} from "./idempotency";
+import { requireOperationalCapability } from "./security-middleware";
 import type {
   AttemptLeaseStore,
   AttemptRepository,
@@ -32,6 +38,17 @@ import {
 } from "./quote-service";
 import { reconcileAttemptByHash } from "./reconciliation";
 
+export interface AcceptQuoteTxInput {
+  readonly sessionId: string;
+  readonly endpoint: string;
+  readonly idempotencyKey: string;
+  readonly requestBodyDigest: string;
+  readonly quoteId: string;
+  readonly expected: AssertQuoteMatchInput;
+  readonly now: Date;
+  readonly buildAttempt: (quote: StoredRecoveryQuote) => StoredRecoveryAttempt;
+}
+
 export interface OrchestrationDeps {
   readonly quotes: QuoteRepository;
   readonly attempts: AttemptRepository;
@@ -42,6 +59,31 @@ export interface OrchestrationDeps {
   readonly providerSigner: ProviderSignerPort;
   readonly submitter: StellarSubmitterPort;
   readonly horizonClient: StellarHorizonClient;
+  readonly persistenceMode?: "POSTGRESQL" | "EPHEMERAL_IN_MEMORY_DEV" | undefined;
+  readonly acceptQuoteAndCreateAttemptTx?:
+    ((input: AcceptQuoteTxInput) => Promise<StoredRecoveryAttempt>) | undefined;
+  readonly createQuoteWithReservationTx?:
+    ((quote: StoredRecoveryQuote) => Promise<void>) | undefined;
+  readonly onReservationReleased?:
+    ((quoteId: string, reason: string) => Promise<unknown>) | undefined;
+  readonly onReservationConsumed?: ((quoteId: string) => Promise<unknown>) | undefined;
+  readonly onEnqueueReconciliation?:
+    ((attemptId: string, expectedTxHash: string) => Promise<unknown>) | undefined;
+  readonly preSignRecheck?:
+    | ((input: {
+        readonly attempt: StoredRecoveryAttempt;
+        readonly quote: StoredRecoveryQuote;
+      }) => Promise<void>)
+    | undefined;
+  readonly onAuditEvent?:
+    | ((input: {
+        readonly actorType: string;
+        readonly action: string;
+        readonly resourceType: string;
+        readonly resourceId: string;
+        readonly safeMetadata?: Record<string, string | number | boolean | null>;
+      }) => Promise<unknown>)
+    | undefined;
   readonly now?: (() => Date) | undefined;
 }
 
@@ -51,6 +93,8 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
   const quoteService = createQuoteService({
     quotes: deps.quotes,
     providerCatalog: deps.providerCatalog,
+    createQuoteWithReservationTx: deps.createQuoteWithReservationTx,
+    onQuoteReleased: deps.onReservationReleased,
     now: getNow,
   });
 
@@ -101,6 +145,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
 
   return {
     createQuote(input: CreateQuoteInput): Promise<StoredRecoveryQuote> {
+      requireOperationalCapability("QUOTES");
       return quoteService.createQuote(input);
     },
 
@@ -118,11 +163,15 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
 
     async listAttempts(filter?: {
       readonly recipientPublicKey?: string | undefined;
+      readonly sessionId?: string | undefined;
       readonly status?: string | undefined;
     }): Promise<readonly StoredRecoveryAttempt[]> {
-      const items = filter?.recipientPublicKey
+      let items = filter?.recipientPublicKey
         ? await deps.attempts.listByRecipient(filter.recipientPublicKey)
         : await deps.attempts.listAll();
+      if (filter?.sessionId) {
+        items = items.filter((a) => a.sessionId === filter.sessionId);
+      }
       if (!filter?.status || filter.status === "ALL") {
         return items;
       }
@@ -149,7 +198,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       const failedOrExpiredStatuses = new Set(["FAILED", "REJECTED", "EXPIRED", "CANCELLED"]);
 
       return {
-        persistenceMode: "EPHEMERAL_IN_MEMORY_DEV" as const,
+        persistenceMode: deps.persistenceMode ?? ("EPHEMERAL_IN_MEMORY_DEV" as const),
         totalAttempts: attempts.length,
         confirmedRecoveries: attempts.filter((a) => a.status === "CONFIRMED").length,
         pendingAttempts: attempts.filter((a) => pendingStatuses.has(a.status)).length,
@@ -171,11 +220,96 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       readonly expected: AssertQuoteMatchInput;
     }): Promise<StoredRecoveryAttempt> {
       const endpoint = "POST /api/v1/attempts";
+      const trimmedKey = input.idempotencyKey.trim();
+      if (trimmedKey.length < 8 || trimmedKey.length > 128) {
+        throw new CoreOrchestrationError(
+          "INVALID_REQUEST",
+          "Idempotency key must be between 8 and 128 characters.",
+          { httpStatus: 400 },
+        );
+      }
+
+      const payload = { quoteId: input.quoteId, ...input.expected };
+      const buildAttemptFromQuote = (
+        quote: StoredRecoveryQuote,
+        requestBodyDigest: string,
+      ): StoredRecoveryAttempt => {
+        const timestamp = nowIso();
+        const attemptId = `att_${randomUUID()}`;
+        let attempt: StoredRecoveryAttempt = {
+          attemptId,
+          sessionId: input.sessionId,
+          idempotencyKey: trimmedKey,
+          requestBodyDigest,
+          network: "TESTNET",
+          recipientPublicKey: quote.recipientPublicKey,
+          balanceId: quote.balanceId,
+          asset: quote.asset,
+          status: "CREATED",
+          quoteId: quote.quoteId,
+          txBodyHash: null,
+          expectedTxHash: null,
+          ledgerSequence: null,
+          lastErrorCode: null,
+          reconciliationAttempts: 0,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          history: [],
+          draftTxXdr: null,
+          recipientSignedTxXdr: null,
+          signedTxXdr: null,
+        };
+
+        attempt = carryXdr(
+          transitionRecoveryAttempt(attempt, {
+            to: "ELIGIBILITY_CHECKED",
+            reason: "Quote originated from eligible deterministic diagnosis.",
+            actor: "SYSTEM",
+            timestamp,
+          }),
+          attempt,
+        );
+        attempt = carryXdr(
+          transitionRecoveryAttempt(attempt, {
+            to: "QUOTED",
+            reason: "Bound attempt to validated provider recovery quote.",
+            actor: "SYSTEM",
+            timestamp,
+            quoteId: quote.quoteId,
+          }),
+          attempt,
+        );
+        attempt = carryXdr(
+          transitionRecoveryAttempt(attempt, {
+            to: "ACCEPTED",
+            reason: "Recipient accepted exact quote terms.",
+            actor: "RECIPIENT",
+            timestamp,
+          }),
+          attempt,
+        );
+        return attempt;
+      };
+
+      if (deps.acceptQuoteAndCreateAttemptTx) {
+        const requestBodyDigest = computeRequestBodyDigest(payload);
+        return deps.acceptQuoteAndCreateAttemptTx({
+          sessionId: input.sessionId,
+          endpoint,
+          idempotencyKey: trimmedKey,
+          requestBodyDigest,
+          quoteId: input.quoteId,
+          expected: input.expected,
+          now: getNow(),
+          buildAttempt: (quote) => buildAttemptFromQuote(quote, requestBodyDigest),
+        });
+      }
+
       const idem = await checkIdempotency(deps.idempotency, {
         sessionId: input.sessionId,
         endpoint,
-        idempotencyKey: input.idempotencyKey,
-        payload: { quoteId: input.quoteId, ...input.expected },
+        idempotencyKey: trimmedKey,
+        payload,
       });
 
       if (idem.isDuplicate && idem.existingAttemptId !== null) {
@@ -183,70 +317,16 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       }
 
       const quote = await quoteService.acceptQuote(input.quoteId, input.expected);
-      const timestamp = nowIso();
-      const attemptId = `att_${randomUUID()}`;
-
-      let attempt: StoredRecoveryAttempt = {
-        attemptId,
-        sessionId: input.sessionId,
-        idempotencyKey: input.idempotencyKey,
-        requestBodyDigest: idem.requestBodyDigest,
-        network: "TESTNET",
-        recipientPublicKey: quote.recipientPublicKey,
-        balanceId: quote.balanceId,
-        asset: quote.asset,
-        status: "CREATED",
-        quoteId: quote.quoteId,
-        txBodyHash: null,
-        expectedTxHash: null,
-        ledgerSequence: null,
-        lastErrorCode: null,
-        reconciliationAttempts: 0,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-        history: [],
-        draftTxXdr: null,
-        recipientSignedTxXdr: null,
-        signedTxXdr: null,
-      };
-
-      attempt = carryXdr(
-        transitionRecoveryAttempt(attempt, {
-          to: "ELIGIBILITY_CHECKED",
-          reason: "Quote originated from eligible deterministic diagnosis.",
-          actor: "SYSTEM",
-          timestamp,
-        }),
-        attempt,
-      );
-      attempt = carryXdr(
-        transitionRecoveryAttempt(attempt, {
-          to: "QUOTED",
-          reason: "Bound attempt to validated provider recovery quote.",
-          actor: "SYSTEM",
-          timestamp,
-          quoteId: quote.quoteId,
-        }),
-        attempt,
-      );
-      attempt = carryXdr(
-        transitionRecoveryAttempt(attempt, {
-          to: "ACCEPTED",
-          reason: "Recipient accepted exact quote terms.",
-          actor: "RECIPIENT",
-          timestamp,
-        }),
-        attempt,
-      );
+      const attempt = buildAttemptFromQuote(quote, idem.requestBodyDigest);
 
       await deps.attempts.create(attempt);
       await recordIdempotency(deps.idempotency, {
         sessionId: input.sessionId,
         endpoint,
-        idempotencyKey: input.idempotencyKey,
+        idempotencyKey: trimmedKey,
         requestBodyDigest: idem.requestBodyDigest,
-        attemptId,
-        createdAt: timestamp,
+        attemptId: attempt.attemptId,
+        createdAt: attempt.createdAt,
       });
 
       return attempt;
@@ -360,6 +440,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
      * Coordinates isolated server-side provider co-signing and verifies both signatures.
      */
     async applyProviderSignature(attemptId: string): Promise<StoredRecoveryAttempt> {
+      requireOperationalCapability("PROVIDER_SIGNING");
       return withAttemptLease(deps.leases, attemptId, async () => {
         const attempt = await requireAttempt(attemptId);
         const quote = await requireQuoteForAttempt(attempt);
@@ -383,12 +464,55 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
           { allowedStatuses: ["ACCEPTED"], now: getNow() },
         );
 
-        const dualSigned = await coordinateProviderCoSign({
-          recipientSignedTxXdr: attempt.recipientSignedTxXdr,
-          expectedTxHash: attempt.expectedTxHash,
-          quote,
-          providerSigner: deps.providerSigner,
-        });
+        if (deps.preSignRecheck) {
+          try {
+            await deps.preSignRecheck({ attempt, quote });
+          } catch (err) {
+            const code =
+              err instanceof CoreOrchestrationError ? err.code : "PROVIDER_RECHECK_FAILED";
+            const msg = err instanceof Error ? err.message : "Pre-sign ledger recheck failed.";
+            const rejected = carryXdr(
+              transitionRecoveryAttempt(attempt, {
+                to: "REJECTED",
+                reason: msg,
+                actor: "PROVIDER",
+                timestamp: nowIso(),
+                lastErrorCode: code,
+              }),
+              attempt,
+            );
+            await deps.attempts.save(rejected);
+            await deps.onReservationReleased?.(quote.quoteId, `PRE_SIGN_REJECTED:${code}`);
+            await deps.onAuditEvent?.({
+              actorType: "PROVIDER",
+              action: "PRE_SIGN_RECHECK_REJECTED",
+              resourceType: "ATTEMPT",
+              resourceId: attempt.attemptId,
+              safeMetadata: { code, quoteId: quote.quoteId },
+            });
+            throw err;
+          }
+        }
+
+        let dualSigned;
+        try {
+          dualSigned = await coordinateProviderCoSign({
+            recipientSignedTxXdr: attempt.recipientSignedTxXdr,
+            expectedTxHash: attempt.expectedTxHash,
+            quote,
+            providerSigner: deps.providerSigner,
+          });
+        } catch (err) {
+          const code = err instanceof CoreOrchestrationError ? err.code : "SIGNING_FAILED";
+          await deps.onAuditEvent?.({
+            actorType: "PROVIDER",
+            action: "PROVIDER_SIGN_FAILED",
+            resourceType: "ATTEMPT",
+            resourceId: attempt.attemptId,
+            safeMetadata: { code, quoteId: quote.quoteId },
+          });
+          throw err;
+        }
 
         const updated = carryXdr(
           transitionRecoveryAttempt(attempt, {
@@ -421,6 +545,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
         const quote = await requireQuoteForAttempt(attempt);
 
         if (mustReconcileBeforeRetry(attempt.status)) {
+          requireOperationalCapability("RECONCILIATION");
           return reconcileAttemptByHash({
             attempt,
             quote,
@@ -438,6 +563,8 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
             { httpStatus: 409 },
           );
         }
+
+        requireOperationalCapability("SUBMISSION");
 
         // Persist SUBMITTED status with expectedTxHash before broadcast.
         const submitting = carryXdr(
@@ -468,6 +595,9 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
             submitting,
           );
           await deps.attempts.save(unknown);
+          if (unknown.expectedTxHash) {
+            await deps.onEnqueueReconciliation?.(unknown.attemptId, unknown.expectedTxHash);
+          }
           return { attempt: unknown, receipt: null };
         }
 
@@ -487,7 +617,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
         }
 
         // Never declare CONFIRMED from submit response alone — always reconcile against ledger.
-        return reconcileAttemptByHash({
+        const reconciled = await reconcileAttemptByHash({
           attempt: submitting,
           quote,
           submitter: deps.submitter,
@@ -495,6 +625,15 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
           receipts: deps.receipts,
           now: nowIso(),
         });
+        if (reconciled.attempt.status === "CONFIRMED") {
+          await deps.onReservationConsumed?.(quote.quoteId);
+        } else if (reconciled.attempt.status === "UNKNOWN" && reconciled.attempt.expectedTxHash) {
+          await deps.onEnqueueReconciliation?.(
+            reconciled.attempt.attemptId,
+            reconciled.attempt.expectedTxHash,
+          );
+        }
+        return reconciled;
       });
     },
 
@@ -502,10 +641,11 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       readonly attempt: StoredRecoveryAttempt;
       readonly receipt: RecoveryReceipt | null;
     }> {
+      requireOperationalCapability("RECONCILIATION");
       return withAttemptLease(deps.leases, attemptId, async () => {
         const attempt = await requireAttempt(attemptId);
         const quote = await requireQuoteForAttempt(attempt);
-        return reconcileAttemptByHash({
+        const reconciled = await reconcileAttemptByHash({
           attempt,
           quote,
           submitter: deps.submitter,
@@ -513,6 +653,15 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
           receipts: deps.receipts,
           now: nowIso(),
         });
+        if (reconciled.attempt.status === "CONFIRMED") {
+          await deps.onReservationConsumed?.(quote.quoteId);
+        } else if (reconciled.attempt.status === "UNKNOWN" && reconciled.attempt.expectedTxHash) {
+          await deps.onEnqueueReconciliation?.(
+            reconciled.attempt.attemptId,
+            reconciled.attempt.expectedTxHash,
+          );
+        }
+        return reconciled;
       });
     },
 
@@ -531,6 +680,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
         await deps.attempts.save(cancelled);
         if (attempt.quoteId) {
           await deps.quotes.updateStatus(attempt.quoteId, "CANCELLED");
+          await deps.onReservationReleased?.(attempt.quoteId, "ATTEMPT_CANCELLED");
         }
         return cancelled;
       });

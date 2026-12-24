@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getRecoveryOrchestrator } from "@/core";
+import { enforceRateLimit, getRecoveryOrchestrator } from "@/core";
 import { mapOrchestrationError } from "../../error-response";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ hash: string }> }) {
+export async function GET(request: NextRequest, context: { params: Promise<{ hash: string }> }) {
   const { hash } = await context.params;
   try {
+    await enforceRateLimit(request, { category: "RECEIPT_VERIFY" });
     const receipt = await getRecoveryOrchestrator().getReceiptByTxHash(hash);
     if (!receipt) {
       return NextResponse.json(
