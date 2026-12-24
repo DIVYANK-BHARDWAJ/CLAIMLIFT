@@ -74,7 +74,7 @@ function ClaimCard({ claim }: { claim: InspectedClaimItem }) {
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="grid gap-3 rounded-lg border border-border bg-canvas p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 rounded-xl border border-border bg-[#0b0717]/65 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <span className="block text-[11px] font-medium text-ink-muted uppercase">Asset</span>
             <span className="font-mono font-medium text-ink">
@@ -111,7 +111,7 @@ function ClaimCard({ claim }: { claim: InspectedClaimItem }) {
         </div>
 
         {eligibility ? (
-          <div className="space-y-2.5 rounded-lg border border-border bg-surface p-3.5 text-xs">
+          <div className="space-y-2.5 rounded-xl border border-border bg-[#0e091c]/80 p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-[11px] font-semibold text-ink">
                 {eligibility.reasonCode}
@@ -242,10 +242,10 @@ export function ClaimInspector() {
                 aria-label="Stellar Testnet public key"
                 autoComplete="off"
                 spellCheck={false}
-                className="h-10 w-full rounded-lg border border-border-strong bg-surface pr-3 pl-9 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none sm:text-sm"
+                className="h-11 w-full rounded-xl border border-border-strong bg-[#0b0717]/80 pr-3 pl-9 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-purple-400/70 focus:ring-2 focus:ring-purple-500/25 focus:outline-none sm:text-sm"
               />
             </div>
-            <Button type="submit" size="lg" disabled={isLoading} className="h-10 shrink-0">
+            <Button type="submit" size="lg" disabled={isLoading} className="h-11 shrink-0">
               {isLoading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -287,7 +287,7 @@ export function ClaimInspector() {
       {!result && !error && !isLoading ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-subtle text-brand">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-purple-400/25 bg-purple-500/12 text-purple-300">
               <Coins className="h-5 w-5" aria-hidden="true" />
             </div>
             <h3 className="mt-3 text-sm font-semibold text-ink">No account inspected yet</h3>
@@ -304,7 +304,7 @@ export function ClaimInspector() {
       {result ? (
         <div className="space-y-6">
           {/* Source & Freshness Metadata */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
+          <div className="claimlift-glass flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="testnet" className="font-mono">
                 {result.dataSource}

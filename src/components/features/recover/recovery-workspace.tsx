@@ -327,12 +327,12 @@ export function RecoveryWorkspace() {
               onChange={(e) => setBalanceId(e.target.value)}
               placeholder="Claimable balance ID (hex)"
               aria-label="Claimable balance ID"
-              className="h-10 flex-1 rounded-lg border border-border-strong bg-surface px-3 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none sm:text-sm"
+              className="h-11 flex-1 rounded-xl border border-border-strong bg-[#0b0717]/80 px-3.5 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-purple-400/70 focus:ring-2 focus:ring-purple-500/25 focus:outline-none sm:text-sm"
             />
             <Button
               type="submit"
               size="lg"
-              className="h-10 shrink-0"
+              className="h-11 shrink-0"
               disabled={busyAction !== null || !wallet.state.connected}
             >
               {busyAction === "quote" ? (
@@ -392,7 +392,7 @@ export function RecoveryWorkspace() {
             </div>
 
             {attempt?.expectedTxHash ? (
-              <p className="rounded border border-border bg-canvas px-3 py-2 font-mono text-[11px] text-ink-secondary">
+              <p className="rounded-xl border border-border bg-[#0b0717]/70 px-3.5 py-2.5 font-mono text-[11px] break-all text-ink-secondary">
                 Expected TX Hash (persisted before broadcast): {attempt.expectedTxHash}
               </p>
             ) : null}
@@ -417,7 +417,7 @@ export function RecoveryWorkspace() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-3 rounded-lg border border-border bg-canvas p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3 rounded-xl border border-border bg-[#0b0717]/65 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <span className="block text-[11px] text-ink-muted uppercase">Gross Claim</span>
                 <span className="font-mono font-semibold text-ink tabular-nums">
