@@ -1,0 +1,29 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { inspectAccountClaims } from "@/stellar";
+import { mapInspectionErrorToResponse } from "./error-response";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  const accountId = request.nextUrl.searchParams.get("accountId")?.trim() ?? "";
+
+  if (accountId.length === 0) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "MISSING_ACCOUNT_ID",
+          message: "Query parameter 'accountId' is required (Stellar Testnet G... public key).",
+          retryable: false,
+        },
+      },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const result = await inspectAccountClaims(accountId);
+    return NextResponse.json(result, { status: 200 });
+  } catch (error) {
+    return mapInspectionErrorToResponse(error);
+  }
+}
