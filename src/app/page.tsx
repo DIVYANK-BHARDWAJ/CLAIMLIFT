@@ -2,11 +2,11 @@ import Link from "next/link";
 import {
   ArrowRight,
   CheckCircle2,
-  Cpu,
+  Clock,
   FileCheck2,
   LockKeyhole,
-  SearchCode,
   ShieldCheck,
+  XCircle,
 } from "lucide-react";
 import {
   Alert,
@@ -17,33 +17,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui";
+import { getRecoveryOrchestrator } from "@/core";
+import { truncateMiddle } from "@/lib/utils";
 
-const PILLARS = [
-  {
-    title: "Diagnose",
-    description: "Read current Stellar Testnet account, claim, asset, and issuer state.",
-    icon: SearchCode,
-    milestone: "M3",
-  },
-  {
-    title: "Decide",
-    description: "Deterministic rules classify eligibility without AI deciding policy or pricing.",
-    icon: Cpu,
-    milestone: "M2",
-  },
-  {
-    title: "Settle",
-    description: "Constrained 4-operation transaction with explicit user and provider approval.",
-    icon: LockKeyhole,
-    milestone: "M4–M5",
-  },
-  {
-    title: "Prove",
-    description: "Independent ledger-level reconciliation and public-safe verifiable receipts.",
-    icon: FileCheck2,
-    milestone: "M6",
-  },
-] as const;
+export const dynamic = "force-dynamic";
 
 const DISPOSITIONS = [
   {
@@ -73,13 +50,42 @@ const DISPOSITIONS = [
   },
 ] as const;
 
-export default function HomePage() {
+export default async function HomePage() {
+  const summary = await getRecoveryOrchestrator().getSummary();
+
+  const stats = [
+    {
+      label: "Confirmed Recoveries",
+      value: summary.confirmedRecoveries,
+      icon: CheckCircle2,
+      tone: "text-status-eligible",
+    },
+    {
+      label: "Pending Attempts",
+      value: summary.pendingAttempts,
+      icon: Clock,
+      tone: "text-status-testnet",
+    },
+    {
+      label: "Failed / Expired",
+      value: summary.failedOrExpiredAttempts,
+      icon: XCircle,
+      tone: "text-status-blocked",
+    },
+    {
+      label: "Verified Receipts",
+      value: summary.verifiedReceipts,
+      icon: FileCheck2,
+      tone: "text-brand",
+    },
+  ] as const;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="mb-2 flex items-center gap-2">
-            <Badge variant="brand">Milestone 1 Foundation</Badge>
+            <Badge variant="brand">MVP Complete (M1–M6)</Badge>
             <Badge variant="testnet">Testnet Only</Badge>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
@@ -95,67 +101,84 @@ export default function HomePage() {
           href="/inspect"
           className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-hover"
         >
-          Inspection Workspace
+          Inspect Account
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
 
-      <Alert variant="warning" title="Application Shell Active — No Live Settlement Yet">
-        This build establishes the verified repository foundation, design system, and dashboard
-        shell. Live Stellar Testnet reads, wallet signing, quote orchestration, and ledger
-        verification are intentionally not mocked and will ship incrementally across Milestones 2–6.
+      <Alert variant="warning" title="Live Runtime Statistics (Ephemeral Dev Store)">
+        Counts below reflect the real orchestration store (zero fabricated stats). Persistence is
+        currently <span className="font-mono font-semibold">{summary.persistenceMode}</span> until
+        Member 2 integrates PostgreSQL and live provider inventory.
       </Alert>
 
-      {/* Architecture Readiness Grid */}
+      {/* Live Summary Metrics */}
       <section
-        aria-label="Core recovery pipeline"
+        aria-label="Recovery statistics"
         className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
-        {PILLARS.map((pillar) => {
-          const Icon = pillar.icon;
+        {stats.map((stat) => {
+          const Icon = stat.icon;
           return (
-            <Card key={pillar.title}>
-              <CardHeader className="pb-2">
+            <Card key={stat.label}>
+              <CardContent className="p-5">
                 <div className="flex items-center justify-between">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-subtle text-brand">
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-medium text-ink-muted">
-                    {pillar.milestone}
-                  </span>
+                  <span className="text-xs font-medium text-ink-muted">{stat.label}</span>
+                  <Icon className={`h-4 w-4 ${stat.tone}`} aria-hidden="true" />
                 </div>
-                <CardTitle className="mt-2">{pillar.title}</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-xs leading-5 text-ink-secondary">{pillar.description}</p>
+                <p className="mt-2 font-mono text-2xl font-bold text-ink tabular-nums">
+                  {stat.value}
+                </p>
               </CardContent>
             </Card>
           );
         })}
       </section>
 
-      {/* Two-Column System Overview */}
+      {/* Recent Attempts + Dispositions */}
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Deterministic Recovery Dispositions</CardTitle>
-            <CardDescription>
-              Every inspected claimable balance maps to one of five typed outcomes before any quote
-              or signing step is permitted.
-            </CardDescription>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>Recent Recovery Attempts</CardTitle>
+              <CardDescription>Live state-machine records from the current runtime</CardDescription>
+            </div>
+            <Link href="/history" className="text-xs font-medium text-brand hover:underline">
+              View all
+            </Link>
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            {DISPOSITIONS.map((item) => (
-              <div
-                key={item.name}
-                className="flex flex-col gap-1.5 rounded-lg border border-border bg-canvas px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <Badge variant={item.variant} className="w-fit font-mono">
-                  {item.name}
-                </Badge>
-                <span className="text-xs text-ink-secondary sm:text-right">{item.detail}</span>
+          <CardContent>
+            {summary.recentAttempts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border bg-canvas px-4 py-8 text-center text-xs text-ink-secondary">
+                No recovery attempts recorded yet. Inspect a Testnet account or verify an existing
+                transaction hash on{" "}
+                <Link href="/receipts" className="font-medium text-brand hover:underline">
+                  /receipts
+                </Link>
+                .
               </div>
-            ))}
+            ) : (
+              <div className="space-y-2">
+                {summary.recentAttempts.map((attempt) => (
+                  <div
+                    key={attempt.attemptId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-canvas px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-medium text-ink">
+                        {truncateMiddle(attempt.attemptId, 8, 6)}
+                      </span>
+                      <Badge variant="neutral" className="font-mono text-[10px]">
+                        {attempt.status}
+                      </Badge>
+                    </div>
+                    <span className="font-mono text-[11px] text-ink-muted">
+                      {attempt.asset.code}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -187,17 +210,12 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-4 border-t border-border pt-3">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-ink-muted">Domain layer</span>
-                <span className="font-mono font-medium text-ink">src/domain/</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-ink-muted">Stellar adapter</span>
-                <span className="font-mono font-medium text-ink">src/stellar/</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-ink-muted">Core orchestration</span>
-                <span className="font-mono font-medium text-ink">src/core/</span>
+              <div className="flex flex-wrap gap-1.5">
+                {DISPOSITIONS.map((item) => (
+                  <Badge key={item.name} variant={item.variant} className="font-mono text-[10px]">
+                    {item.name}
+                  </Badge>
+                ))}
               </div>
             </div>
           </CardContent>
