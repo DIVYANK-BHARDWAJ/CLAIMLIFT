@@ -19,6 +19,19 @@ export type {
 } from "./claim-snapshot";
 
 export type {
+  BlockedReasonCode,
+  EligibleReasonCode,
+  EligibilityResult,
+  OrdinaryReasonCode,
+  ReasonCodeMeta,
+  RecoveryDisposition,
+  RecoveryReasonCode,
+  UnavailableReasonCode,
+  UnsupportedReasonCode,
+} from "./eligibility";
+export { REASON_CODE_CATALOG } from "./eligibility";
+
+export type {
   AttemptStateTransitionRecord,
   AttemptStatus,
   FundingMechanism,
