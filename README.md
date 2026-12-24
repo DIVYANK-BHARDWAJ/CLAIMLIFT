@@ -6,80 +6,84 @@ CLAIMLIFT diagnoses blocked issued-asset claimable balances, applies determinist
 
 > **Network Scope:** Stellar **Testnet only**. Mainnet and real-value assets are explicitly out of scope for this MVP.
 >
-> **Status:** Milestone 1 (repository and application foundation) is complete. Live Horizon reads, wallet signing, quote orchestration, and ledger verification will be implemented incrementally across Milestones 2–6. No fake signatures or simulated settlements are presented as live results.
+> **Status:** Milestones 1–6 (Member 1 scope) are complete. Member 2 integrates PostgreSQL persistence, authentication, live provider inventory, comprehensive QA, deployment, and monitoring via the ports in `src/core/ports/`.
 
 ---
 
 ## Architecture
 
-The codebase strictly separates UI, pure domain logic, Stellar SDK adapters, and server-side orchestration:
-
 ```text
 src/
-├── app/                # Next.js App Router pages and layouts
+├── app/
+│   ├── page.tsx                  # Live dashboard overview & runtime metrics
+│   ├── inspect/page.tsx          # Read-only Testnet claimable-balance inspection
+│   ├── recover/page.tsx          # Quote review, dual-signing & reconciliation UI
+│   ├── history/page.tsx          # Attempt history with status filtering
+│   ├── receipts/page.tsx         # Independent transaction hash verifier
+│   ├── receipts/[hash]/page.tsx  # Public ledger-verified receipt page
+│   └── api/v1/                   # Thin REST handlers delegating to core/ and stellar/
 ├── components/
-│   ├── ui/             # Reusable design-system primitives (Button, Card, Badge, Alert)
-│   └── layout/         # Responsive dashboard shell and Testnet-only banner
-├── config/             # Runtime environment validation (Testnet-only guard)
-├── core/               # Server-side orchestration, signer boundary & Member 2 ports (M5+)
-├── domain/             # Pure TypeScript domain types, decision engine & state machine (M2+)
-├── lib/                # Client utilities and upcoming wallet adapter interface (M4+)
-└── stellar/            # Isolated Stellar SDK read/build/verify adapters (M3+)
-tests/                  # Vitest unit and negative test suites
+│   ├── ui/                       # Design-system primitives (Button, Card, Badge, Alert)
+│   ├── layout/                   # DashboardShell, TestnetBanner, WalletButton
+│   └── features/                 # Domain UI modules (inspect, recover, history, receipts)
+├── config/                       # Testnet-only runtime config guards
+├── core/                         # Orchestration, quotes, dual-sig, reconciliation & Member 2 ports
+├── domain/                       # Pure TS types, decision engine, state machine & stroops math
+├── lib/
+│   └── wallet/                   # WalletAdapter interface + @creit.tech/stellar-wallets-kit v2
+└── stellar/                      # Isolated Stellar SDK read, build, verify & receipt-verifier layer
+tests/                            # Vitest unit & security tests
+docs/                             # Architecture guides & Member 2 QA scenarios
 ```
 
 ---
 
 ## Local Setup
 
-### Prerequisites
-
-- Node.js `>= 22` (tested on `v25.6.1`)
-- npm `>= 10`
-
-### Installation
-
 ```bash
 npm install
 cp .env.example .env.local
-```
-
-### Development Server
-
-```bash
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
+### Production Build
+
+```bash
+npx next build --webpack
+```
+
+_(Note: standard `next build` uses Turbopack; use `--webpack` in restricted loopback environments.)_
+
 ---
 
 ## Available Scripts
 
-| Command                | Description                                     |
-| ---------------------- | ----------------------------------------------- |
-| `npm run dev`          | Start the Next.js development server            |
-| `npm run build`        | Build the production Next.js bundle             |
-| `npm run start`        | Start the production server                     |
-| `npm run lint`         | Run ESLint across the repository                |
-| `npm run typecheck`    | Run strict TypeScript checking (`tsc --noEmit`) |
-| `npm run format`       | Format files with Prettier                      |
-| `npm run format:check` | Verify formatting without modifying files       |
-| `npm run test`         | Run Vitest unit tests                           |
-| `npm run check`        | Run lint, typecheck, format check, and tests    |
+| Command                | Description                                  |
+| ---------------------- | -------------------------------------------- |
+| `npm run dev`          | Start Next.js development server             |
+| `npm run build`        | Build production bundle                      |
+| `npm run lint`         | Run ESLint across repository                 |
+| `npm run typecheck`    | Run strict TypeScript check (`tsc --noEmit`) |
+| `npm run format`       | Format files with Prettier                   |
+| `npm run format:check` | Check Prettier formatting                    |
+| `npm run test`         | Run Vitest suite                             |
+| `npm run check`        | Run lint, typecheck, format check, and tests |
 
 ---
 
-## Engineering Guardrails
+## Documentation
 
-- **Deterministic core:** No AI/LLM controls eligibility, pricing, signing, or settlement status.
-- **Fail closed:** Missing ledger data, stale quotes, or unexpected network passphrases block progression.
-- **No secrets in client bundles:** Server-only provider keys must never use the `NEXT_PUBLIC_` prefix or be committed.
-- **Wallet adapter boundary:** `@creit.tech/stellar-wallets-kit` will sit behind a dedicated adapter interface in Milestone 4.
+- [Domain Architecture & Rules](docs/domain-architecture.md)
+- [Member 2 Test Scenarios](docs/recovery-test-scenarios.md)
+- [Testnet Inspection Architecture](docs/testnet-inspection.md)
+- [Wallet Adapter & Canonical TX](docs/wallet-and-transactions.md)
+- [Recovery Orchestration Architecture](docs/recovery-orchestration.md)
 
 ---
 
 ## Team Ownership
 
-- **Member 1:** Frontend dashboard, wallet integration, claim inspection, deterministic decision engine, recovery orchestration, transaction construction/validation, dual-signature coordination, reconciliation, and receipt verification.
-- **Member 2:** Database infrastructure, authentication, provider management, supporting APIs, QA, deployment, and monitoring.
+- **Member 1:** Frontend dashboard, wallet integration, claim inspection, deterministic decision engine, canonical TX builder/verifier, dual-signature coordination, hash-first reconciliation, and independent receipt verification.
+- **Member 2:** PostgreSQL database implementation, authentication, live provider inventory, formal QA/testing, security audit, deployment, and monitoring.
