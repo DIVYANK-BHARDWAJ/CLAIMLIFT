@@ -119,8 +119,8 @@ export function HistoryView() {
               onClick={() => setFilter(status)}
               className={
                 filter === status
-                  ? "rounded-full bg-brand px-3 py-1 font-mono text-[11px] font-medium text-white"
-                  : "rounded-full border border-border bg-surface px-3 py-1 font-mono text-[11px] font-medium text-ink-secondary hover:bg-surface-muted"
+                  ? "claimlift-btn-gradient cursor-pointer rounded-full border border-purple-300/40 px-3 py-1 font-mono text-[11px] font-medium text-white"
+                  : "cursor-pointer rounded-full border border-border bg-[#120b24]/80 px-3 py-1 font-mono text-[11px] font-medium text-ink-secondary transition-colors hover:border-purple-400/35 hover:text-white"
               }
             >
               {status}
@@ -153,10 +153,10 @@ export function HistoryView() {
       ) : attempts.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-muted text-ink-muted">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-purple-400/25 bg-purple-500/12 text-purple-300">
               <History className="h-5 w-5" aria-hidden="true" />
             </div>
-            <h3 className="mt-3 text-sm font-semibold text-ink">No recovery attempts recorded</h3>
+            <h3 className="mt-4 text-sm font-semibold text-white">No recovery attempts recorded</h3>
             <p className="mt-1 max-w-md text-xs leading-5 text-ink-secondary">
               {filter === "ALL"
                 ? "Start by inspecting a Stellar Testnet account and requesting a quote once a live provider is connected."
@@ -165,13 +165,13 @@ export function HistoryView() {
             <div className="mt-4 flex gap-2">
               <Link
                 href="/inspect"
-                className="inline-flex h-8 items-center rounded-md bg-brand px-3 text-xs font-medium text-white hover:bg-brand-hover"
+                className="claimlift-btn-gradient inline-flex h-9 items-center rounded-lg border border-purple-300/30 px-3.5 text-xs font-medium text-white"
               >
                 Inspect Account
               </Link>
               <Link
                 href="/receipts"
-                className="inline-flex h-8 items-center rounded-md border border-border-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-muted"
+                className="inline-flex h-9 items-center rounded-lg border border-border-strong bg-[#17102a]/85 px-3.5 text-xs font-medium text-ink transition-colors hover:border-purple-400/40 hover:bg-[#21173b]"
               >
                 Verify a TX Hash
               </Link>

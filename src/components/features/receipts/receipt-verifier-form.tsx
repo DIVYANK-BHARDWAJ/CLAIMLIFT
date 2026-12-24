@@ -58,10 +58,10 @@ export function ReceiptVerifierForm() {
               aria-label="Stellar Testnet transaction hash"
               spellCheck={false}
               autoComplete="off"
-              className="h-10 w-full rounded-lg border border-border-strong bg-surface pr-3 pl-9 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-brand focus:ring-2 focus:ring-brand/20 focus:outline-none sm:text-sm"
+              className="h-11 w-full rounded-xl border border-border-strong bg-[#0b0717]/80 pr-3 pl-9 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-purple-400/70 focus:ring-2 focus:ring-purple-500/25 focus:outline-none sm:text-sm"
             />
           </div>
-          <Button type="submit" size="lg" className="h-10 shrink-0">
+          <Button type="submit" size="lg" className="h-11 shrink-0">
             Verify on Testnet
           </Button>
         </form>

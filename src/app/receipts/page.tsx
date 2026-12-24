@@ -3,14 +3,16 @@ import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from
 
 export default function ReceiptsPage() {
   return (
-    <div className="space-y-6">
+    <div className="animate-fade-up space-y-6">
       <div>
         <div className="mb-2 flex items-center gap-2">
           <Badge variant="brand">Independent Verifier</Badge>
           <Badge variant="testnet">Testnet Only</Badge>
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">Verifiable Receipts</h1>
-        <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
+        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          Verifiable Receipts
+        </h1>
+        <p className="mt-1.5 max-w-2xl text-sm text-ink-secondary">
           Independently verify any Stellar Testnet transaction hash against the canonical
           4-operation CLAIMLIFT recovery format.
         </p>
@@ -42,7 +44,7 @@ export default function ReceiptsPage() {
               Included on Stellar Testnet with failed execution status.
             </p>
           </div>
-          <div className="rounded-lg border border-border bg-canvas p-3">
+          <div className="rounded-xl border border-border bg-[#0b0717]/75 p-3.5">
             <Badge variant="neutral" className="font-mono">
               NOT_FOUND
             </Badge>

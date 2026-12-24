@@ -34,7 +34,7 @@ export default async function PublicReceiptPage(context: { params: Promise<{ has
   const assetLabel = verification.assetCode ?? storedReceipt?.asset.code ?? "Asset";
 
   return (
-    <div className="space-y-6">
+    <div className="animate-fade-up space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Link
@@ -58,7 +58,7 @@ export default async function PublicReceiptPage(context: { params: Promise<{ has
           href={verification.explorerUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-[#17102a]/85 px-3.5 text-xs font-medium text-ink transition-colors hover:border-purple-400/45 hover:bg-[#21173b]"
         >
           View on Stellar Expert (Testnet)
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -169,7 +169,7 @@ export default async function PublicReceiptPage(context: { params: Promise<{ has
             {verification.operationChecks.map((check) => (
               <div
                 key={check.index}
-                className="flex items-start gap-3 rounded-lg border border-border bg-canvas p-3 text-xs"
+                className="flex items-start gap-3 rounded-xl border border-border bg-[#0b0717]/70 p-3.5 text-xs"
               >
                 {check.matched ? (
                   <CheckCircle2
