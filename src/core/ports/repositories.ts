@@ -52,11 +52,13 @@ export interface AttemptRepository {
   getById(attemptId: string): Promise<StoredRecoveryAttempt | null>;
   save(attempt: StoredRecoveryAttempt): Promise<void>;
   listByRecipient(recipientPublicKey: string): Promise<readonly StoredRecoveryAttempt[]>;
+  listAll(): Promise<readonly StoredRecoveryAttempt[]>;
 }
 
 export interface ReceiptRepository {
   save(receipt: RecoveryReceipt): Promise<void>;
   getByTxHash(txHash: string): Promise<RecoveryReceipt | null>;
+  listAll(): Promise<readonly RecoveryReceipt[]>;
 }
 
 export interface IdempotencyStore {

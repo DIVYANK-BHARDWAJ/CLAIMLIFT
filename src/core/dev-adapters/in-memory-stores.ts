@@ -57,6 +57,9 @@ export function createInMemoryDevStores() {
         (a) => a.recipientPublicKey === recipientPublicKey,
       );
     },
+    async listAll() {
+      return Array.from(attempts.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
   };
 
   const receiptRepo: ReceiptRepository = {
@@ -65,6 +68,11 @@ export function createInMemoryDevStores() {
     },
     async getByTxHash(txHash) {
       return receiptsByHash.get(txHash) ?? null;
+    },
+    async listAll() {
+      return Array.from(receiptsByHash.values()).sort((a, b) =>
+        b.verifiedAt.localeCompare(a.verifiedAt),
+      );
     },
   };
 

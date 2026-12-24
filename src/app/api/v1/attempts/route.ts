@@ -4,6 +4,26 @@ import { mapOrchestrationError, parseStrictJsonObject } from "../error-response"
 
 export const dynamic = "force-dynamic";
 
+export async function GET(request: NextRequest) {
+  const recipient = request.nextUrl.searchParams.get("recipient")?.trim() || undefined;
+  const status = request.nextUrl.searchParams.get("status")?.trim() || undefined;
+  try {
+    const attempts = await getRecoveryOrchestrator().listAttempts({
+      recipientPublicKey: recipient,
+      status,
+    });
+    return NextResponse.json(
+      {
+        persistenceMode: "EPHEMERAL_IN_MEMORY_DEV",
+        attempts,
+      },
+      { status: 200 },
+    );
+  } catch (error) {
+    return mapOrchestrationError(error);
+  }
+}
+
 export async function POST(request: NextRequest) {
   const body = await parseStrictJsonObject(request, [
     "sessionId",

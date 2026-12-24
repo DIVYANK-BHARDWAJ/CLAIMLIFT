@@ -116,6 +116,50 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       return deps.receipts.getByTxHash(txHash);
     },
 
+    async listAttempts(filter?: {
+      readonly recipientPublicKey?: string | undefined;
+      readonly status?: string | undefined;
+    }): Promise<readonly StoredRecoveryAttempt[]> {
+      const items = filter?.recipientPublicKey
+        ? await deps.attempts.listByRecipient(filter.recipientPublicKey)
+        : await deps.attempts.listAll();
+      if (!filter?.status || filter.status === "ALL") {
+        return items;
+      }
+      return items.filter((a) => a.status === filter.status);
+    },
+
+    async getSummary() {
+      const [attempts, receipts] = await Promise.all([
+        deps.attempts.listAll(),
+        deps.receipts.listAll(),
+      ]);
+
+      const pendingStatuses = new Set([
+        "CREATED",
+        "ELIGIBILITY_CHECKED",
+        "QUOTED",
+        "ACCEPTED",
+        "DRAFTED",
+        "RECIPIENT_SIGNED",
+        "PROVIDER_SIGNED",
+        "SUBMITTED",
+        "UNKNOWN",
+      ]);
+      const failedOrExpiredStatuses = new Set(["FAILED", "REJECTED", "EXPIRED", "CANCELLED"]);
+
+      return {
+        persistenceMode: "EPHEMERAL_IN_MEMORY_DEV" as const,
+        totalAttempts: attempts.length,
+        confirmedRecoveries: attempts.filter((a) => a.status === "CONFIRMED").length,
+        pendingAttempts: attempts.filter((a) => pendingStatuses.has(a.status)).length,
+        failedOrExpiredAttempts: attempts.filter((a) => failedOrExpiredStatuses.has(a.status))
+          .length,
+        verifiedReceipts: receipts.filter((r) => r.verificationStatus === "VERIFIED").length,
+        recentAttempts: attempts.slice(0, 5),
+      };
+    },
+
     /**
      * Accepts a valid, unexpired quote and creates a recovery attempt idempotently.
      * Advances CREATED -> ELIGIBILITY_CHECKED -> QUOTED -> ACCEPTED using the state machine.
