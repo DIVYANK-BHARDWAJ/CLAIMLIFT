@@ -1,49 +1,63 @@
-import { FileCheck2 } from "lucide-react";
-import {
-  Alert,
-  Badge,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui";
+import { ReceiptVerifierForm } from "@/components/features/receipts/receipt-verifier-form";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 
 export default function ReceiptsPage() {
   return (
     <div className="space-y-6">
       <div>
         <div className="mb-2 flex items-center gap-2">
-          <Badge variant="neutral">Scheduled: Milestone 6</Badge>
+          <Badge variant="brand">Independent Verifier</Badge>
           <Badge variant="testnet">Testnet Only</Badge>
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-ink">Verifiable Receipts</h1>
-        <p className="mt-1 text-sm text-ink-secondary">
-          Independently verify Stellar Testnet transaction hashes against expected claim outcomes
-          and ledger effects.
+        <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
+          Independently verify any Stellar Testnet transaction hash against the canonical
+          4-operation CLAIMLIFT recovery format.
         </p>
       </div>
 
-      <Alert variant="info" title="Verifier pending Milestone 6">
-        Success states will never be claimed without independent ledger-level confirmation matching
-        the expected transaction hash, operations, asset issuer, and amounts.
-      </Alert>
+      <ReceiptVerifierForm />
 
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <FileCheck2 className="h-5 w-5 text-brand" aria-hidden="true" />
-            <CardTitle>Receipt Verification Fields</CardTitle>
-          </div>
-          <CardDescription>Public-safe evidence fields — no private session data</CardDescription>
+          <CardTitle>Verification Outcomes</CardTitle>
+          <CardDescription>
+            Every lookup returns one of four explicit, ledger-backed statuses
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          <ul className="list-disc space-y-2 pl-5 text-sm text-ink-secondary">
-            <li>Network identifier, transaction hash and verified ledger sequence.</li>
-            <li>Operation-by-operation checks against expected recovery terms.</li>
-            <li>Actual asset amounts received by recipient and paid to provider.</li>
-            <li>Explicit verification status (`VERIFIED`, `MISMATCH`, or `NOT_FOUND`).</li>
-          </ul>
+        <CardContent className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg border border-status-eligible-border bg-status-eligible-bg p-3">
+            <Badge variant="eligible" className="font-mono">
+              VERIFIED
+            </Badge>
+            <p className="mt-2 text-status-eligible">
+              Found, succeeded on ledger, and matched all 4 canonical operations.
+            </p>
+          </div>
+          <div className="rounded-lg border border-status-blocked-border bg-status-blocked-bg p-3">
+            <Badge variant="blocked" className="font-mono">
+              FAILED
+            </Badge>
+            <p className="mt-2 text-status-blocked">
+              Included on Stellar Testnet with failed execution status.
+            </p>
+          </div>
+          <div className="rounded-lg border border-border bg-canvas p-3">
+            <Badge variant="neutral" className="font-mono">
+              NOT_FOUND
+            </Badge>
+            <p className="mt-2 text-ink-secondary">
+              No matching transaction exists on Stellar Testnet.
+            </p>
+          </div>
+          <div className="rounded-lg border border-status-testnet-border bg-status-testnet-bg p-3">
+            <Badge variant="testnet" className="font-mono">
+              UNVERIFIABLE
+            </Badge>
+            <p className="mt-2 text-status-testnet">
+              Non-canonical envelope, unexpected memo/ops, mismatch, or Horizon unreachable.
+            </p>
+          </div>
         </CardContent>
       </Card>
     </div>
