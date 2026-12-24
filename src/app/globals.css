@@ -5,43 +5,49 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 
-  /* Brand & Accent */
-  --color-brand: #0f766e;
-  --color-brand-hover: #115e59;
-  --color-brand-subtle: #f0fdfa;
-  --color-brand-border: #99f6e4;
+  /* Brand & Violet Accent */
+  --color-brand: #7c3aed;
+  --color-brand-hover: #6d28d9;
+  --color-brand-bright: #a855f7;
+  --color-brand-subtle: rgba(124, 58, 237, 0.16);
+  --color-brand-border: rgba(167, 139, 250, 0.34);
 
-  /* Neutrals */
-  --color-canvas: #f8fafc;
-  --color-surface: #ffffff;
-  --color-surface-muted: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
+  /* Midnight-Purple Dark Surfaces */
+  --color-canvas: #07040f;
+  --color-surface: #110c1f;
+  --color-surface-elevated: #17102a;
+  --color-surface-muted: #1b1330;
+  --color-border: rgba(167, 139, 250, 0.14);
+  --color-border-strong: rgba(167, 139, 250, 0.28);
 
-  /* Text */
-  --color-ink: #0f172a;
-  --color-ink-secondary: #475569;
-  --color-ink-muted: #64748b;
+  /* Typography */
+  --color-ink: #f8fafc;
+  --color-ink-secondary: #c8c0da;
+  --color-ink-muted: #8f84aa;
 
-  /* Semantic Status */
-  --color-status-eligible: #047857;
-  --color-status-eligible-bg: #ecfdf5;
-  --color-status-eligible-border: #a7f3d0;
+  /* Semantic Status (tuned for dark glass surfaces) */
+  --color-status-eligible: #34d399;
+  --color-status-eligible-bg: rgba(16, 185, 129, 0.12);
+  --color-status-eligible-border: rgba(52, 211, 153, 0.28);
 
-  --color-status-ordinary: #0369a1;
-  --color-status-ordinary-bg: #f0f9ff;
-  --color-status-ordinary-border: #bae6fd;
+  --color-status-ordinary: #c4b5fd;
+  --color-status-ordinary-bg: rgba(139, 92, 246, 0.14);
+  --color-status-ordinary-border: rgba(167, 139, 250, 0.32);
 
-  --color-status-testnet: #92400e;
-  --color-status-testnet-bg: #fffbeb;
-  --color-status-testnet-border: #fcd34d;
+  --color-status-testnet: #fbbf24;
+  --color-status-testnet-bg: rgba(245, 158, 11, 0.12);
+  --color-status-testnet-border: rgba(251, 191, 36, 0.28);
 
-  --color-status-blocked: #be123c;
-  --color-status-blocked-bg: #fff1f2;
-  --color-status-blocked-border: #fecdd3;
+  --color-status-blocked: #fb7185;
+  --color-status-blocked-bg: rgba(244, 63, 94, 0.12);
+  --color-status-blocked-border: rgba(251, 113, 133, 0.28);
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
   html,
   body {
     background-color: var(--color-canvas);
@@ -53,8 +59,64 @@
   * {
     border-color: var(--color-border);
   }
+
+  ::selection {
+    background-color: rgba(124, 58, 237, 0.4);
+    color: #ffffff;
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.claimlift-glass {
+  background: linear-gradient(180deg, rgba(23, 16, 42, 0.76) 0%, rgba(15, 10, 29, 0.84) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.claimlift-btn-gradient {
+  background: linear-gradient(135deg, #7c3aed 0%, #9333ea 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 20px rgba(124, 58, 237, 0.32);
+}
+
+.claimlift-btn-gradient:hover {
+  background: linear-gradient(135deg, #8b5cf6 0%, #a855f7 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 8px 26px rgba(139, 92, 246, 0.42);
+}
+
+.claimlift-text-gradient {
+  background: linear-gradient(90deg, #a855f7 0%, #c084fc 52%, #e879f9 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes claimlift-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: claimlift-fade-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up {
+    animation: none;
+  }
 }

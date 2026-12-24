@@ -30,15 +30,15 @@ export function Alert({ className, variant = "info", title, children, ...props }
     <div
       role="status"
       className={cn(
-        "flex gap-3 rounded-lg border p-3.5 text-sm",
+        "flex gap-3 rounded-xl border p-4 text-sm backdrop-blur-sm",
         variantClasses[variant],
         className,
       )}
       {...props}
     >
       <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-      <div className="space-y-0.5">
-        {title ? <p className="font-semibold leading-5">{title}</p> : null}
+      <div className="min-w-0 space-y-1">
+        {title ? <p className="leading-5 font-semibold">{title}</p> : null}
         <div className="text-xs leading-5 opacity-95">{children}</div>
       </div>
     </div>
