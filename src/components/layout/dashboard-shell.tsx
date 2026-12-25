@@ -291,7 +291,22 @@ export function DashboardShell({ children }: DashboardShellProps) {
           </header>
 
           <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-            <div className="mx-auto max-w-[1320px]">{children}</div>
+            <div className="mx-auto max-w-[1320px] space-y-6">
+              <div
+                role="note"
+                data-testid="testnet-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100"
+              >
+                <span className="font-medium">
+                  <strong className="font-semibold text-amber-200">Stellar Testnet Only:</strong>{" "}
+                  Mainnet is unsupported. Do not use real-value assets. Never enter a secret key.
+                </span>
+                <span className="font-mono text-[11px] text-amber-200/80">
+                  Test SDF Network ; September 2015
+                </span>
+              </div>
+              {children}
+            </div>
           </main>
         </div>
       </div>

@@ -25,6 +25,7 @@ import { STELLAR_TESTNET_PASSPHRASE } from "@/config/env";
 import type { StoredRecoveryAttempt, StoredRecoveryQuote } from "@/core";
 import type { AttemptStatus, RecoveryReceipt } from "@/domain";
 import { stroopsToDecimal } from "@/lib/format-stroops";
+import { formatApiError } from "@/lib/api-error";
 import { truncateMiddle } from "@/lib/utils";
 import { useWallet } from "@/lib/wallet";
 
@@ -136,10 +137,14 @@ export function RecoveryWorkspace() {
         if (response.status === 401) {
           wallet.clearAuthSession();
         }
-        setError({
-          code: data.error?.code ?? "QUOTE_FAILED",
-          message: data.error?.message ?? "Unable to create recovery quote.",
-        });
+        setError(
+          formatApiError(
+            response.status,
+            data,
+            response.headers.get("Retry-After"),
+            "Unable to create recovery quote.",
+          ),
+        );
         return;
       }
       setQuote(data);
@@ -178,10 +183,14 @@ export function RecoveryWorkspace() {
       });
       const created = (await createRes.json()) as StoredRecoveryAttempt & ApiErrorShape;
       if (!createRes.ok) {
-        setError({
-          code: created.error?.code ?? "ACCEPT_FAILED",
-          message: created.error?.message ?? "Failed to accept quote.",
-        });
+        setError(
+          formatApiError(
+            createRes.status,
+            created,
+            createRes.headers.get("Retry-After"),
+            "Failed to accept quote.",
+          ),
+        );
         return;
       }
       setAttempt(created);
@@ -193,10 +202,14 @@ export function RecoveryWorkspace() {
       });
       const drafted = (await draftRes.json()) as StoredRecoveryAttempt & ApiErrorShape;
       if (!draftRes.ok) {
-        setError({
-          code: drafted.error?.code ?? "DRAFT_FAILED",
-          message: drafted.error?.message ?? "Failed to draft recovery transaction.",
-        });
+        setError(
+          formatApiError(
+            draftRes.status,
+            drafted,
+            draftRes.headers.get("Retry-After"),
+            "Failed to draft recovery transaction.",
+          ),
+        );
         return;
       }
       setAttempt(drafted);
@@ -235,10 +248,14 @@ export function RecoveryWorkspace() {
       });
       const data = (await res.json()) as StoredRecoveryAttempt & ApiErrorShape;
       if (!res.ok) {
-        setError({
-          code: data.error?.code ?? "SIGNING_FAILED",
-          message: data.error?.message ?? "Dual-signature coordination failed.",
-        });
+        setError(
+          formatApiError(
+            res.status,
+            data,
+            res.headers.get("Retry-After"),
+            "Dual-signature coordination failed.",
+          ),
+        );
         return;
       }
       setAttempt(data);
@@ -271,10 +288,14 @@ export function RecoveryWorkspace() {
       } & ApiErrorShape;
 
       if (!res.ok || !data.attempt) {
-        setError({
-          code: data.error?.code ?? `${mode.toUpperCase()}_FAILED`,
-          message: data.error?.message ?? `Failed to ${mode} recovery attempt.`,
-        });
+        setError(
+          formatApiError(
+            res.status,
+            data,
+            res.headers.get("Retry-After"),
+            `Failed to ${mode} recovery attempt.`,
+          ),
+        );
         return;
       }
 
@@ -310,10 +331,14 @@ export function RecoveryWorkspace() {
       });
       const data = (await res.json()) as StoredRecoveryAttempt & ApiErrorShape;
       if (!res.ok) {
-        setError({
-          code: data.error?.code ?? "CANCEL_FAILED",
-          message: data.error?.message ?? "Could not cancel attempt.",
-        });
+        setError(
+          formatApiError(
+            res.status,
+            data,
+            res.headers.get("Retry-After"),
+            "Could not cancel attempt.",
+          ),
+        );
         return;
       }
       setAttempt(data);
@@ -324,12 +349,10 @@ export function RecoveryWorkspace() {
 
   return (
     <div className="space-y-6">
-      <Alert variant="warning" title="Live Provider Inventory Not Yet Connected">
-        Orchestration, dual-signature verification, idempotency, and hash-first reconciliation APIs
-        are live on Stellar Testnet. Because Member 2&apos;s live provider inventory and database
-        are not yet attached, quote requests honestly return{" "}
-        <span className="font-mono font-semibold">PROVIDER_UNAVAILABLE</span> instead of fake
-        offers.
+      <Alert variant="warning" title="Stellar Testnet Recovery & Signature Disclosure">
+        Recovery runs exclusively on Stellar Testnet (Mainnet is unsupported). No secret key is ever
+        requested. Provider-funded XLM is an outright transfer—not native reserve sponsorship—and
+        you must review the exact operations before approving a wallet signature.
       </Alert>
 
       {/* Step 1: Request Quote */}
@@ -507,6 +530,67 @@ export function RecoveryWorkspace() {
               ) : null}
 
               {attempt?.status === "DRAFTED" ? (
+                <div
+                  data-testid="pre-sign-operations"
+                  className="w-full rounded-xl border border-purple-400/25 bg-[#120b24]/85 p-4 text-xs"
+                >
+                  <p className="font-semibold text-white">
+                    Review Canonical Operations Before Wallet Signing
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1 pl-4 text-ink-secondary">
+                    <li>
+                      Provider sends{" "}
+                      <span className="font-mono text-ink">
+                        {stroopsToDecimal(quote.breakdown.xlmFundingStroops)} XLM
+                      </span>{" "}
+                      to your Testnet account (outright XLM transfer, not reserve sponsorship).
+                    </li>
+                    <li>
+                      Your account establishes a trustline (<code>changeTrust</code>) for{" "}
+                      <span className="font-mono text-ink">{quote.asset.code}</span>.
+                    </li>
+                    <li>
+                      Your account claims claimable balance{" "}
+                      <span className="font-mono text-ink">
+                        {truncateMiddle(quote.balanceId, 8, 8)}
+                      </span>
+                      .
+                    </li>
+                    <li>
+                      Your account pays provider compensation of{" "}
+                      <span className="font-mono text-ink">
+                        {stroopsToDecimal(quote.breakdown.providerCompensationStroops)}{" "}
+                        {quote.asset.code}
+                      </span>
+                      .
+                    </li>
+                  </ol>
+                  <p className="mt-2 text-[11px] text-ink-muted">
+                    Approve only this exact transaction in your wallet extension. No secret key is
+                    ever requested.
+                  </p>
+                </div>
+              ) : null}
+
+              {attempt?.status === "UNKNOWN" || attempt?.status === "SUBMITTED" ? (
+                <Alert
+                  variant="warning"
+                  title="Pending / UNKNOWN Submission — Do Not Retry Blindly"
+                >
+                  Do not submit a duplicate transaction after an unresolved timeout. Reconcile using
+                  the persisted expected transaction hash to confirm whether Stellar Testnet settled
+                  or rejected the transaction.
+                </Alert>
+              ) : null}
+
+              {attempt?.status === "FAILED" || attempt?.status === "REJECTED" ? (
+                <Alert variant="danger" title={`Settlement ${attempt.status}`}>
+                  This attempt did not settle on Stellar Testnet. Re-inspect the claimable balance
+                  before starting a safe new quote.
+                </Alert>
+              ) : null}
+
+              {attempt?.status === "DRAFTED" ? (
                 <Button
                   onClick={() => void signWithWalletAndProvider()}
                   disabled={busyAction !== null}
@@ -560,21 +644,28 @@ export function RecoveryWorkspace() {
         </Card>
       ) : null}
 
-      {/* Verified Receipt — ONLY rendered after independent ledger verification */}
+      {/* Verified or Mismatched Receipt — ONLY rendered after independent ledger verification */}
       {receipt && attempt?.status === "CONFIRMED" ? (
-        <Alert variant="success" title="Settlement Independently Verified on Stellar Testnet">
-          <div className="mt-1 space-y-1 text-xs">
-            <p className="flex items-center gap-1.5 font-medium">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Receipt {receipt.receiptId} — Ledger #{receipt.ledgerSequence}
-            </p>
-            <p className="font-mono break-all">TX Hash: {receipt.txHash}</p>
-            <p className="font-mono">
-              Net Received: {stroopsToDecimal(receipt.actualRecipientNetStroops)}{" "}
-              {receipt.asset.code}
-            </p>
-          </div>
-        </Alert>
+        receipt.verificationStatus === "VERIFIED" ? (
+          <Alert variant="success" title="Settlement Independently Verified on Stellar Testnet">
+            <div className="mt-1 space-y-1 text-xs">
+              <p className="flex items-center gap-1.5 font-medium">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Receipt {receipt.receiptId} — Ledger #{receipt.ledgerSequence}
+              </p>
+              <p className="font-mono break-all">TX Hash: {receipt.txHash}</p>
+              <p className="font-mono">
+                Net Received: {stroopsToDecimal(receipt.actualRecipientNetStroops)}{" "}
+                {receipt.asset.code}
+              </p>
+            </div>
+          </Alert>
+        ) : (
+          <Alert variant="danger" title={`Receipt Verification ${receipt.verificationStatus}`}>
+            Actual Stellar Testnet ledger effects did not match the expected quote terms. Do not
+            treat this receipt as verified; inspect transaction {receipt.txHash} on Horizon.
+          </Alert>
+        )
       ) : null}
     </div>
   );

@@ -78,6 +78,7 @@ export async function inspectAccountClaims(
           readonly amountStroops: string;
         }) => Promise<ProviderAvailabilitySnapshot>)
       | undefined;
+    readonly checkProviderConnected?: (() => Promise<boolean>) | undefined;
   },
 ): Promise<AccountInspectionResponse> {
   const trimmedAccountId = accountId.trim();
@@ -191,6 +192,12 @@ export async function inspectAccountClaims(
     }),
   );
 
+  const providerConnected =
+    anyProviderConnected ||
+    (options?.checkProviderConnected
+      ? await options.checkProviderConnected().catch(() => false)
+      : false);
+
   return {
     dataSource: "STELLAR_TESTNET_HORIZON",
     network: TESTNET_NETWORK,
@@ -198,7 +205,7 @@ export async function inspectAccountClaims(
     ledgerSequence: ledger.sequence,
     observedAt: ledger.closedAt,
     isLedgerFresh,
-    providerConnected: anyProviderConnected,
+    providerConnected,
     account: normalizedAccount,
     claims,
   };
