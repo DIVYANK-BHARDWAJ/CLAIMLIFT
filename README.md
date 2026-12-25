@@ -75,6 +75,21 @@ _(Note: standard `next build` uses Turbopack; use `--webpack` in restricted loop
 
 ---
 
+## Production Requirements & Worker Deployment
+
+- **CSRF & Origin Protection:** In production (`NODE_ENV=production`), `CLAIMLIFT_CSRF_SECRET` (at least 32 characters) and `CLAIMLIFT_ALLOWED_ORIGINS` must be explicitly configured; the server fails closed without a valid secret.
+- **Background Reconciliation Worker:** Run the durable reconciliation and quote-expiry sweeper as a dedicated Node process alongside the Next.js server (`npx tsx src/worker/run-worker.ts`), or trigger via an authenticated scheduler in serverless deployments.
+- **Operational Kill Switches:** `CLAIMLIFT_KILL_QUOTES`, `CLAIMLIFT_KILL_PROVIDER_SIGNING`, `CLAIMLIFT_KILL_SUBMISSION`, `CLAIMLIFT_KILL_RECONCILIATION`, and `CLAIMLIFT_KILL_SETTLEMENT` fail closed when set to `true`.
+
+## Known Limitations
+
+- **Stellar Testnet Only:** Mainnet (`Public Global Stellar Network ; September 2015`) is rejected across config, inspection, signing, and verification.
+- **Single Provider Scope:** Only one team-controlled disposable Testnet provider is supported; no permissionless multi-provider marketplace exists.
+- **No Independent Security Audit:** The codebase has not undergone an external third-party security audit.
+- **Prettier CRLF Formatting:** Some pre-existing files use CRLF line endings and may trigger `npm run format:check` warnings unless normalized.
+
+---
+
 ## Documentation
 
 - [Domain Architecture & Rules](docs/domain-architecture.md)
@@ -82,6 +97,7 @@ _(Note: standard `next build` uses Turbopack; use `--webpack` in restricted loop
 - [Testnet Inspection Architecture](docs/testnet-inspection.md)
 - [Wallet Adapter & Canonical TX](docs/wallet-and-transactions.md)
 - [Recovery Orchestration Architecture](docs/recovery-orchestration.md)
+- [Live Stellar Testnet E2E Evidence](docs/evidence/2026-12-25-testnet-e2e.md)
 
 ---
 

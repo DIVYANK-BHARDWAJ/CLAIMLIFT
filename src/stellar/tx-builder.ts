@@ -258,7 +258,8 @@ export function buildRecoveryTxParamsFromQuote(
     readonly baseFeeStroops?: string | undefined;
   },
 ): RecoveryTxParams {
-  const minTimeUnix = options?.minTimeUnix ?? Math.floor(Date.parse(quote.createdAt) / 1000);
+  const minTimeUnix =
+    options?.minTimeUnix ?? Math.max(0, Math.floor(Date.parse(quote.createdAt) / 1000) - 30);
   const maxTimeUnix = options?.maxTimeUnix ?? Math.floor(Date.parse(quote.expiresAt) / 1000);
 
   return {

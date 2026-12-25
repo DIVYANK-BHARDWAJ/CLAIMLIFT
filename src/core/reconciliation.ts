@@ -99,13 +99,19 @@ export function createHorizonTestnetSubmitter(options?: {
           typeof error === "object" && error !== null
             ? (error as { response?: { status?: unknown } }).response?.status
             : undefined;
+        const extras =
+          typeof error === "object" && error !== null
+            ? (error as { response?: { data?: { extras?: { result_codes?: unknown } } } }).response
+                ?.data?.extras?.result_codes
+            : undefined;
+        const detailMsg = extras ? `${msg} (${JSON.stringify(extras)})` : msg;
 
         if (status === 400) {
           return {
             outcome: "REJECTED",
             txHash: expectedHash,
             ledgerSequence: null,
-            errorMessage: msg,
+            errorMessage: redactSensitiveString(detailMsg),
           };
         }
 

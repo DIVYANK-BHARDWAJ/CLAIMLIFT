@@ -1,5 +1,9 @@
 import { getLedgerFreshnessConfig } from "@/config/env";
-import { evaluateRecoveryEligibility, type EligibilityResult } from "@/domain";
+import {
+  evaluateRecoveryEligibility,
+  type EligibilityResult,
+  type ProviderAvailabilitySnapshot,
+} from "@/domain";
 import { StellarAdapterError } from "./errors";
 import {
   assertValidEd25519PublicKey,
@@ -40,7 +44,7 @@ export interface AccountInspectionResponse {
   readonly ledgerSequence: number;
   readonly observedAt: string;
   readonly isLedgerFresh: boolean;
-  readonly providerConnected: false;
+  readonly providerConnected: boolean;
   readonly account: NormalizedAccountSummary;
   readonly claims: readonly InspectedClaimItem[];
 }
@@ -67,6 +71,13 @@ export async function inspectAccountClaims(
     readonly client?: StellarHorizonClient | undefined;
     readonly maxLedgerAgeSeconds?: number | undefined;
     readonly limit?: number | undefined;
+    readonly resolveProvider?:
+      | ((asset: {
+          readonly code: string;
+          readonly issuer: string;
+          readonly amountStroops: string;
+        }) => Promise<ProviderAvailabilitySnapshot>)
+      | undefined;
   },
 ): Promise<AccountInspectionResponse> {
   const trimmedAccountId = accountId.trim();
@@ -109,56 +120,76 @@ export async function inspectAccountClaims(
     }),
   );
 
-  const claims: InspectedClaimItem[] = rawClaims.map((claim) => {
-    const parsed = parseHorizonAssetString(claim.asset);
-    const assetKey = parsed.issuer !== null ? `${parsed.code}:${parsed.issuer}` : null;
-    const assetRecord = assetKey !== null ? (assetRecords.get(assetKey) ?? null) : null;
+  let anyProviderConnected = false;
+  const claims: InspectedClaimItem[] = await Promise.all(
+    rawClaims.map(async (claim) => {
+      const parsed = parseHorizonAssetString(claim.asset);
+      const assetKey = parsed.issuer !== null ? `${parsed.code}:${parsed.issuer}` : null;
+      const assetRecord = assetKey !== null ? (assetRecords.get(assetKey) ?? null) : null;
 
-    const normalized = normalizeClaimableBalanceToSnapshot({
-      accountId: trimmedAccountId,
-      normalizedAccount,
-      claim,
-      assetRecord,
-      ledger,
-      isLedgerFresh,
-    });
+      let providerSnapshot: ProviderAvailabilitySnapshot | undefined;
+      if (!parsed.isNative && parsed.issuer !== null && options?.resolveProvider) {
+        try {
+          providerSnapshot = await options.resolveProvider({
+            code: parsed.code,
+            issuer: parsed.issuer,
+            amountStroops: String(Math.round(Number(claim.amount) * 1e7)),
+          });
+          if (providerSnapshot.available) {
+            anyProviderConnected = true;
+          }
+        } catch {
+          providerSnapshot = undefined;
+        }
+      }
 
-    if ("unsupportedNativeAsset" in normalized) {
+      const normalized = normalizeClaimableBalanceToSnapshot({
+        accountId: trimmedAccountId,
+        normalizedAccount,
+        claim,
+        assetRecord,
+        ledger,
+        isLedgerFresh,
+        provider: providerSnapshot,
+      });
+
+      if ("unsupportedNativeAsset" in normalized) {
+        return {
+          balanceId: claim.id,
+          assetCode: "XLM",
+          assetIssuer: null,
+          isNativeAsset: true,
+          rawAmount: normalized.rawAmount,
+          amountStroops: null,
+          sponsor: claim.sponsor ?? null,
+          claimantsCount: claim.claimants.length,
+          predicateSummary: "Native XLM claimable balance",
+          validFrom: null,
+          validUntil: null,
+          eligibility: null,
+          unsupportedReason:
+            "Native XLM claimable balances do not require a trustline and fall outside the MVP issued-asset recovery route.",
+        };
+      }
+
+      const eligibility = evaluateRecoveryEligibility(normalized.snapshot);
       return {
         balanceId: claim.id,
-        assetCode: "XLM",
-        assetIssuer: null,
-        isNativeAsset: true,
+        assetCode: normalized.assetCode,
+        assetIssuer: normalized.assetIssuer,
+        isNativeAsset: false,
         rawAmount: normalized.rawAmount,
-        amountStroops: null,
-        sponsor: claim.sponsor ?? null,
-        claimantsCount: claim.claimants.length,
-        predicateSummary: "Native XLM claimable balance",
-        validFrom: null,
-        validUntil: null,
-        eligibility: null,
-        unsupportedReason:
-          "Native XLM claimable balances do not require a trustline and fall outside the MVP issued-asset recovery route.",
+        amountStroops: normalized.snapshot.amountStroops,
+        sponsor: normalized.sponsor,
+        claimantsCount: normalized.claimantsCount,
+        predicateSummary: normalized.predicateSummary,
+        validFrom: normalized.validFrom,
+        validUntil: normalized.validUntil,
+        eligibility,
+        unsupportedReason: null,
       };
-    }
-
-    const eligibility = evaluateRecoveryEligibility(normalized.snapshot);
-    return {
-      balanceId: claim.id,
-      assetCode: normalized.assetCode,
-      assetIssuer: normalized.assetIssuer,
-      isNativeAsset: false,
-      rawAmount: normalized.rawAmount,
-      amountStroops: normalized.snapshot.amountStroops,
-      sponsor: normalized.sponsor,
-      claimantsCount: normalized.claimantsCount,
-      predicateSummary: normalized.predicateSummary,
-      validFrom: normalized.validFrom,
-      validUntil: normalized.validUntil,
-      eligibility,
-      unsupportedReason: null,
-    };
-  });
+    }),
+  );
 
   return {
     dataSource: "STELLAR_TESTNET_HORIZON",
@@ -167,7 +198,7 @@ export async function inspectAccountClaims(
     ledgerSequence: ledger.sequence,
     observedAt: ledger.closedAt,
     isLedgerFresh,
-    providerConnected: false,
+    providerConnected: anyProviderConnected,
     account: normalizedAccount,
     claims,
   };
