@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { enforceRateLimit } from "@/core";
+import { isLiveProviderConnected, resolveProviderForInspection } from "@/core/provider-inspection";
 import { inspectAccountClaims } from "@/stellar";
 import { mapInspectionErrorToResponse } from "./error-response";
 
@@ -23,7 +24,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const result = await inspectAccountClaims(accountId);
+    const result = await inspectAccountClaims(accountId, {
+      resolveProvider: resolveProviderForInspection,
+      checkProviderConnected: isLiveProviderConnected,
+    });
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return mapInspectionErrorToResponse(error);

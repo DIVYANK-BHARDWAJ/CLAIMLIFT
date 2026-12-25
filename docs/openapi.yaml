@@ -1,0 +1,1223 @@
+openapi: 3.1.0
+info:
+  title: CLAIMLIFT 2.0 API
+  version: 0.1.0
+  description: |
+    Stellar Testnet-first payment-recovery infrastructure API.
+
+    **Scope & Safety Notice:**
+    - **Stellar Testnet Only:** All endpoints enforce `Test SDF Network ; September 2015`. Mainnet is rejected.
+    - **No Secret Keys:** The API never accepts, stores, or returns user secret keys or seed phrases.
+    - **Origin & CSRF Protection:** Cookie-authenticated state-changing `POST` endpoints validate the `Origin` header against `CLAIMLIFT_ALLOWED_ORIGINS` and require a matching `x-csrf-token` header bound to the authenticated session.
+    - **Rate Limiting:** All `/api/v1/*` routes enforce PostgreSQL-backed rate limits across IP, session, recipient public key, and endpoint buckets, returning `429 RATE_LIMITED` with a `Retry-After` header.
+servers:
+  - url: http://localhost:3000
+    description: Local Stellar Testnet development / staging server
+tags:
+  - name: Auth
+    description: Wallet challenge-response authentication and session lifecycle
+  - name: Claims
+    description: Public read-only Stellar Testnet account and claimable-balance inspection
+  - name: Quotes
+    description: Authenticated recovery quote creation and retrieval with atomic inventory reservation
+  - name: Attempts
+    description: Authenticated recovery attempt lifecycle, canonical TX drafting, dual-signing, submission, reconciliation, and cancellation
+  - name: Receipts
+    description: Public verified receipt lookup and independent Stellar Testnet ledger verification
+  - name: Operations
+    description: Safe liveness and dependency readiness endpoints
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: claimlift_session
+      description: HttpOnly session cookie issued by POST /api/v1/auth/verify. State-changing requests also require x-csrf-token.
+    BearerSession:
+      type: http
+      scheme: bearer
+      description: Optional Authorization Bearer session token for non-browser API clients.
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: x-csrf-token
+      description: Session-bound CSRF token required on cookie-authenticated POST mutations.
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          description: Typed machine-readable error code.
+        message:
+          type: string
+          description: Safe human-readable explanation without internal secrets or SQL details.
+        retryable:
+          type: boolean
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+    RecoveryDisposition:
+      type: string
+      enum: [ELIGIBLE, ORDINARY, BLOCKED, UNSUPPORTED, UNAVAILABLE]
+    AttemptStatus:
+      type: string
+      enum:
+        - QUOTED
+        - ACCEPTED
+        - DRAFTED
+        - RECIPIENT_SIGNED
+        - PROVIDER_SIGNED
+        - SUBMITTED
+        - UNKNOWN
+        - CONFIRMED
+        - FAILED
+        - REJECTED
+        - EXPIRED
+        - CANCELLED
+    ReceiptVerificationStatus:
+      type: string
+      enum: [VERIFIED, MISMATCH, FAILED, NOT_FOUND, UNVERIFIABLE]
+    AuthChallengeResponse:
+      type: object
+      required:
+        [
+          challengeId,
+          nonce,
+          publicKey,
+          network,
+          domain,
+          purpose,
+          issuedAt,
+          expiresAt,
+          challengeMessage,
+        ]
+      properties:
+        challengeId:
+          type: string
+        nonce:
+          type: string
+        publicKey:
+          type: string
+        network:
+          type: string
+          enum: [TESTNET]
+        domain:
+          type: string
+        purpose:
+          type: string
+        issuedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        challengeMessage:
+          type: string
+    AuthSession:
+      type: object
+      required: [sessionId, publicKey, actorType, issuedAt, expiresAt]
+      properties:
+        sessionId:
+          type: string
+        publicKey:
+          type: string
+        actorType:
+          type: string
+          enum: [RECIPIENT, PROVIDER]
+        providerId:
+          type: [string, "null"]
+        issuedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    AuthSessionResponse:
+      type: object
+      required: [session, csrfToken]
+      properties:
+        session:
+          $ref: "#/components/schemas/AuthSession"
+        csrfToken:
+          type: string
+    ClaimInspectionResponse:
+      type: object
+      required:
+        [network, horizonUrl, accountId, inspectedAt, ledgerSequence, providerConnected, claims]
+      properties:
+        network:
+          type: string
+          enum: [TESTNET]
+        horizonUrl:
+          type: string
+        accountId:
+          type: string
+        inspectedAt:
+          type: string
+          format: date-time
+        ledgerSequence:
+          type: integer
+        providerConnected:
+          type: boolean
+        claims:
+          type: array
+          items:
+            type: object
+            required: [balanceId, assetCode, rawAmount, eligibility]
+            properties:
+              balanceId:
+                type: string
+              assetCode:
+                type: string
+              assetIssuer:
+                type: [string, "null"]
+              rawAmount:
+                type: string
+              eligibility:
+                type: object
+                required:
+                  [
+                    disposition,
+                    reasonCode,
+                    explanation,
+                    policyVersion,
+                    providerFundedRoutePermitted,
+                  ]
+                properties:
+                  disposition:
+                    $ref: "#/components/schemas/RecoveryDisposition"
+                  reasonCode:
+                    type: string
+                  explanation:
+                    type: string
+                  policyVersion:
+                    type: string
+                  providerFundedRoutePermitted:
+                    type: boolean
+    Quote:
+      type: object
+      required:
+        [
+          quoteId,
+          sessionId,
+          recipientPublicKey,
+          balanceId,
+          asset,
+          providerId,
+          policyVersion,
+          status,
+          expiresAt,
+          breakdown,
+        ]
+      properties:
+        quoteId:
+          type: string
+        sessionId:
+          type: string
+        recipientPublicKey:
+          type: string
+        balanceId:
+          type: string
+        asset:
+          type: object
+          required: [code, issuer]
+          properties:
+            code:
+              type: string
+            issuer:
+              type: string
+        providerId:
+          type: string
+        policyVersion:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, ACCEPTED, EXPIRED, CANCELLED]
+        expiresAt:
+          type: string
+          format: date-time
+        breakdown:
+          type: object
+          required:
+            - fundingMechanism
+            - grossClaimAmountStroops
+            - xlmFundingStroops
+            - providerCompensationStroops
+            - expectedNetAssetAmountStroops
+            - estimatedNetworkFeeStroops
+            - expectedRemainingSpendableXlmStroops
+          properties:
+            fundingMechanism:
+              type: string
+              enum: [OUTRIGHT_XLM_TRANSFER]
+            grossClaimAmountStroops:
+              type: string
+            xlmFundingStroops:
+              type: string
+            providerCompensationStroops:
+              type: string
+            expectedNetAssetAmountStroops:
+              type: string
+            estimatedNetworkFeeStroops:
+              type: string
+            expectedRemainingSpendableXlmStroops:
+              type: string
+    Attempt:
+      type: object
+      required:
+        [
+          attemptId,
+          quoteId,
+          sessionId,
+          recipientPublicKey,
+          balanceId,
+          asset,
+          status,
+          idempotencyKey,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        attemptId:
+          type: string
+        quoteId:
+          type: string
+        sessionId:
+          type: string
+        recipientPublicKey:
+          type: string
+        balanceId:
+          type: string
+        asset:
+          type: object
+          required: [code, issuer]
+          properties:
+            code:
+              type: string
+            issuer:
+              type: string
+        status:
+          $ref: "#/components/schemas/AttemptStatus"
+        idempotencyKey:
+          type: string
+        txBodyHash:
+          type: [string, "null"]
+        expectedTxHash:
+          type: [string, "null"]
+        draftTxXdr:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Receipt:
+      type: object
+      required:
+        [
+          receiptId,
+          attemptId,
+          txHash,
+          network,
+          balanceId,
+          asset,
+          ledgerSequence,
+          verificationStatus,
+          actualGrossClaimedStroops,
+          actualRecipientNetStroops,
+          createdAt,
+        ]
+      properties:
+        receiptId:
+          type: string
+        attemptId:
+          type: string
+        txHash:
+          type: string
+        network:
+          type: string
+          enum: [TESTNET]
+        balanceId:
+          type: string
+        asset:
+          type: object
+          required: [code, issuer]
+          properties:
+            code:
+              type: string
+            issuer:
+              type: string
+        ledgerSequence:
+          type: integer
+        verificationStatus:
+          $ref: "#/components/schemas/ReceiptVerificationStatus"
+        actualGrossClaimedStroops:
+          type: string
+        actualRecipientNetStroops:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    VerifyResponse:
+      type: object
+      required: [status, txHash, network, verifiedAt, reason]
+      properties:
+        status:
+          $ref: "#/components/schemas/ReceiptVerificationStatus"
+        txHash:
+          type: string
+        network:
+          type: string
+          enum: [TESTNET]
+        ledgerSequence:
+          type: [integer, "null"]
+        balanceId:
+          type: [string, "null"]
+        assetCode:
+          type: [string, "null"]
+        assetIssuer:
+          type: [string, "null"]
+        verifiedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+    HealthResponse:
+      type: object
+      required: [status, ready, network, timestamp, capabilities]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        ready:
+          type: boolean
+        network:
+          type: string
+          enum: [TESTNET]
+        timestamp:
+          type: string
+          format: date-time
+        capabilities:
+          type: object
+          additionalProperties:
+            type: boolean
+    ReadyResponse:
+      allOf:
+        - $ref: "#/components/schemas/HealthResponse"
+        - type: object
+          properties:
+            dependencies:
+              type: object
+              properties:
+                database:
+                  type: string
+                  enum: [up, down]
+                horizon:
+                  type: string
+                  enum: [up, down]
+            worker:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                lastTickAt:
+                  type: [string, "null"]
+                lastErrorCategory:
+                  type: [string, "null"]
+  responses:
+    BadRequest400:
+      description: Invalid request syntax, missing required fields, or unknown JSON keys.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: INVALID_REQUEST
+              message: Required request fields are missing or invalid.
+              retryable: false
+    Unauthorized401:
+      description: Missing, expired, revoked, or invalid authentication session (`AUTH_REQUIRED`, `SESSION_EXPIRED`, `SESSION_REVOKED`, `INVALID_SIGNATURE`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: AUTH_REQUIRED
+              message: Authentication is required to access this resource.
+              retryable: false
+    Forbidden403:
+      description: Origin mismatch, CSRF validation failure, or cross-user resource ownership mismatch (`FORBIDDEN`, `RESOURCE_OWNERSHIP_MISMATCH`, `CSRF_INVALID`, `UNTRUSTED_ORIGIN`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: RESOURCE_OWNERSHIP_MISMATCH
+              message: Authenticated wallet public key does not own this resource.
+              retryable: false
+    NotFound404:
+      description: Requested resource was not found on Stellar Testnet or in PostgreSQL (`RESOURCE_NOT_FOUND`, `CLAIM_NOT_FOUND`, `RECEIPT_NOT_FOUND`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict409:
+      description: State transition conflict, idempotency payload mismatch, quote expiry, or unsupported native asset (`INVALID_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `QUOTE_EXPIRED`, `UNSUPPORTED_ASSET`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: IDEMPOTENCY_CONFLICT
+              message: Idempotency key was already used with different request parameters.
+              retryable: false
+    RateLimited429:
+      description: Rate limit exceeded for IP, session, or recipient bucket (`RATE_LIMITED`). Clients must respect `Retry-After`.
+      headers:
+        Retry-After:
+          description: Number of seconds to wait before retrying the request.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Too many requests. Retry after the indicated delay.
+              retryable: true
+    ServiceUnavailable503:
+      description: Dependency unavailable or operational kill switch enabled (`PROVIDER_UNAVAILABLE`, `LEDGER_UNAVAILABLE`, `LEDGER_STALE`, `QUOTES_DISABLED`, `PROVIDER_SIGNING_DISABLED`, `SUBMISSION_DISABLED`, `RECONCILIATION_DISABLED`, `SETTLEMENT_DISABLED`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: PROVIDER_UNAVAILABLE
+              message: No active Testnet provider inventory is currently available.
+              retryable: true
+paths:
+  /api/v1/auth/challenge:
+    post:
+      tags: [Auth]
+      summary: Create wallet authentication challenge
+      description: Issues a single-use cryptographic challenge bound to publicKey, Testnet, domain, and expiry. Validates Origin; rate limited under `AUTH_CHALLENGE`.
+      parameters:
+        - name: Origin
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Trusted browser origin when called from a browser.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              additionalProperties: false
+              properties:
+                publicKey:
+                  type: string
+                network:
+                  type: string
+                domain:
+                  type: string
+                purpose:
+                  type: string
+            example:
+              publicKey: GTESTEXAMPLEPUBLICKEY000000000000000000000000000000000000
+      responses:
+        "201":
+          description: Single-use authentication challenge created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthChallengeResponse"
+              example:
+                challengeId: ch_example_001
+                nonce: example_nonce_value
+                publicKey: GTESTEXAMPLEPUBLICKEY000000000000000000000000000000000000
+                network: TESTNET
+                domain: localhost:3000
+                purpose: CLAIMLIFT_AUTH
+                issuedAt: "2026-12-25T14:00:00.000Z"
+                expiresAt: "2026-12-25T14:05:00.000Z"
+                challengeMessage: "CLAIMLIFT Auth Challenge..."
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/auth/verify:
+    post:
+      tags: [Auth]
+      summary: Verify signed authentication challenge
+      description: Verifies the wallet signature against the single-use challenge, consumes the challenge atomically, sets an HttpOnly session cookie and CSRF cookie, and returns session metadata. Validates Origin; rate limited under `AUTH_VERIFY`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, publicKey, signature]
+              additionalProperties: false
+              properties:
+                challengeId:
+                  type: string
+                publicKey:
+                  type: string
+                signature:
+                  type: string
+                network:
+                  type: string
+                domain:
+                  type: string
+                purpose:
+                  type: string
+            example:
+              challengeId: ch_example_001
+              publicKey: GTESTEXAMPLEPUBLICKEY000000000000000000000000000000000000
+              signature: synthetic_base64_signature_placeholder
+      responses:
+        "200":
+          description: Challenge verified and authenticated session issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current authenticated session
+      description: Revokes the active session if present and clears session/CSRF cookies. Enforces Origin and CSRF when an active session cookie is present.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - {}
+      responses:
+        "200":
+          description: Session logged out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [loggedOut]
+                properties:
+                  loggedOut:
+                    type: boolean
+              example:
+                loggedOut: true
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/auth/session:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated session
+      description: Returns the authenticated session metadata and CSRF token for the active caller.
+      security:
+        - SessionCookie: []
+        - BearerSession: []
+      responses:
+        "200":
+          description: Active authenticated session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/claims:
+    get:
+      tags: [Claims]
+      summary: Inspect Testnet claimable balances for an account
+      description: Public read-only inspection of Stellar Testnet account state and deterministic eligibility (`ELIGIBLE`, `ORDINARY`, `BLOCKED`, `UNSUPPORTED`, `UNAVAILABLE`). Does not expose private session or XDR data.
+      parameters:
+        - name: account
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Stellar Testnet public key (`G...`).
+      responses:
+        "200":
+          description: Claimable-balance inspection results.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimInspectionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/claims/inspect:
+    post:
+      tags: [Claims]
+      summary: Inspect Testnet account or single claimable balance
+      description: Public read-only inspection of an account or specific `balanceId` on Stellar Testnet. Rate limited under `PUBLIC_INSPECT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId]
+              additionalProperties: false
+              properties:
+                accountId:
+                  type: string
+                balanceId:
+                  type: string
+            example:
+              accountId: GTESTEXAMPLEPUBLICKEY000000000000000000000000000000000000
+      responses:
+        "200":
+          description: Claim inspection response with deterministic disposition.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimInspectionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/quotes:
+    post:
+      tags: [Quotes]
+      summary: Create recovery quote and reserve provider inventory
+      description: Requires recipient authentication, trusted Origin, CSRF header, and `QUOTES` capability. Reads fresh Horizon Testnet state, evaluates eligibility, and atomically reserves provider XLM inventory.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId, balanceId]
+              additionalProperties: false
+              properties:
+                sessionId:
+                  type: string
+                accountId:
+                  type: string
+                balanceId:
+                  type: string
+            example:
+              accountId: GTESTEXAMPLEPUBLICKEY000000000000000000000000000000000000
+              balanceId: "0000000000000000000000000000000000000000000000000000000000000001"
+      responses:
+        "201":
+          description: Recovery quote created with active inventory reservation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/quotes/{id}:
+    get:
+      tags: [Quotes]
+      summary: Retrieve an owned recovery quote
+      description: Returns a persisted quote owned by the authenticated recipient.
+      security:
+        - SessionCookie: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Quote details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/attempts:
+    get:
+      tags: [Attempts]
+      summary: List recovery attempts for authenticated recipient
+      description: Returns attempts scoped strictly to the authenticated recipient public key and session.
+      security:
+        - SessionCookie: []
+        - BearerSession: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/AttemptStatus"
+      responses:
+        "200":
+          description: Scoped list of recovery attempts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [persistenceMode, attempts]
+                properties:
+                  persistenceMode:
+                    type: string
+                    enum: [POSTGRESQL]
+                  attempts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Attempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+    post:
+      tags: [Attempts]
+      summary: Accept a quote and create an idempotent recovery attempt
+      description: Atomically validates quote ownership, expiry, and `idempotencyKey`, creating an attempt. Reusing the same `idempotencyKey` with identical parameters returns the existing attempt; mismatched parameters return `409 IDEMPOTENCY_CONFLICT`.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                [idempotencyKey, quoteId, recipientPublicKey, balanceId, assetCode, assetIssuer]
+              additionalProperties: false
+              properties:
+                sessionId:
+                  type: string
+                idempotencyKey:
+                  type: string
+                quoteId:
+                  type: string
+                recipientPublicKey:
+                  type: string
+                balanceId:
+                  type: string
+                assetCode:
+                  type: string
+                assetIssuer:
+                  type: string
+      responses:
+        "201":
+          description: Recovery attempt created (or original idempotent attempt returned).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attempt"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/attempts/{id}:
+    get:
+      tags: [Attempts]
+      summary: Get an owned recovery attempt
+      description: Returns attempt status and metadata for the authenticated owner.
+      security:
+        - SessionCookie: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Attempt details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/attempts/{id}/draft:
+    post:
+      tags: [Attempts]
+      summary: Draft canonical four-operation Testnet transaction
+      description: Constructs the canonical 4-operation transaction, persists `txBodyHash` and `expectedTxHash` before signing, and transitions the attempt to `DRAFTED`.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Drafted attempt with canonical XDR and expected hash.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attempt"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/attempts/{id}/sign:
+    post:
+      tags: [Attempts]
+      summary: Submit recipient signature and perform pre-sign recheck for provider co-signing
+      description: Verifies the recipient-signed XDR matches `txBodyHash` and Testnet passphrase, runs live pre-sign Horizon & inventory rechecks, and applies the provider signature (`PROVIDER_SIGNED`).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signedTxXdr, networkPassphrase]
+              additionalProperties: false
+              properties:
+                signedTxXdr:
+                  type: string
+                networkPassphrase:
+                  type: string
+                  enum: ["Test SDF Network ; September 2015"]
+            example:
+              signedTxXdr: AAAAA...SYNTHETIC_RECIPIENT_SIGNED_XDR_PLACEHOLDER
+              networkPassphrase: "Test SDF Network ; September 2015"
+      responses:
+        "200":
+          description: Dual-signed attempt ready for submission.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attempt"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/attempts/{id}/submit:
+    post:
+      tags: [Attempts]
+      summary: Submit dual-signed transaction to Stellar Testnet
+      description: Broadcasts the dual-signed transaction once with a strict timeout guard. On timeout, transitions to `UNKNOWN` and schedules durable reconciliation without blind resubmission.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Submission result (`SUBMITTED`, `UNKNOWN`, `CONFIRMED`, or `FAILED`) and optional receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempt]
+                properties:
+                  attempt:
+                    $ref: "#/components/schemas/Attempt"
+                  receipt:
+                    oneOf:
+                      - $ref: "#/components/schemas/Receipt"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+        "504":
+          description: Horizon submission timed out (`SUBMISSION_TIMEOUT`). Attempt is preserved in `UNKNOWN` for hash-first reconciliation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/attempts/{id}/reconcile:
+    post:
+      tags: [Attempts]
+      summary: Reconcile an attempt by persisted expected transaction hash
+      description: Queries Stellar Testnet Horizon by `expectedTxHash`, verifies actual ledger effects, finalizes `CONFIRMED`/`FAILED`/`UNKNOWN`, consumes inventory once if confirmed, and generates a verified receipt.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Reconciliation outcome and optional receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempt]
+                properties:
+                  attempt:
+                    $ref: "#/components/schemas/Attempt"
+                  receipt:
+                    oneOf:
+                      - $ref: "#/components/schemas/Receipt"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/attempts/{id}/cancel:
+    post:
+      tags: [Attempts]
+      summary: Cancel an unsubmitted recovery attempt
+      description: Cancels an owned attempt before provider signing/broadcast and releases its inventory reservation exactly once.
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - BearerSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+            example:
+              reason: Cancelled by user in recovery workspace.
+      responses:
+        "200":
+          description: Cancelled attempt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attempt"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "401":
+          $ref: "#/components/responses/Unauthorized401"
+        "403":
+          $ref: "#/components/responses/Forbidden403"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "409":
+          $ref: "#/components/responses/Conflict409"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/receipts/{hash}:
+    get:
+      tags: [Receipts]
+      summary: Retrieve public verified settlement receipt
+      description: Public read-only lookup of a persisted settlement receipt by 64-character transaction hash. Excludes private session IDs, tokens, and raw private XDR.
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+      responses:
+        "200":
+          description: Verified public receipt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receipt"
+        "404":
+          $ref: "#/components/responses/NotFound404"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/verify:
+    post:
+      tags: [Receipts]
+      summary: Independently verify a Stellar Testnet settlement transaction
+      description: Public read-only endpoint that fetches the transaction directly from Stellar Testnet Horizon, verifies operations and ledger effects, and returns `VERIFIED`, `MISMATCH`, `FAILED`, `NOT_FOUND`, or `UNVERIFIABLE`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [txHash]
+              additionalProperties: false
+              properties:
+                txHash:
+                  type: string
+                expectedBalanceId:
+                  type: string
+                expectedAssetCode:
+                  type: string
+                expectedAssetIssuer:
+                  type: string
+            example:
+              txHash: "0000000000000000000000000000000000000000000000000000000000000000"
+      responses:
+        "200":
+          description: Independent ledger verification result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest400"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"
+  /api/v1/health:
+    get:
+      tags: [Operations]
+      summary: Process liveness check
+      description: Returns process liveness, `TESTNET` network identifier, and redacted operational capability flags without exposing credentials or database URLs.
+      responses:
+        "200":
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+  /api/v1/ready:
+    get:
+      tags: [Operations]
+      summary: Dependency readiness check
+      description: Verifies PostgreSQL and Stellar Testnet Horizon connectivity and reports redacted worker status. Returns `200` when ready and `503` when degraded.
+      responses:
+        "200":
+          description: Service and required dependencies are ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited429"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable503"

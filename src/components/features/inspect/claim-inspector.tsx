@@ -22,6 +22,7 @@ import {
   type BadgeVariant,
 } from "@/components/ui";
 import type { RecoveryDisposition } from "@/domain";
+import { formatApiError } from "@/lib/api-error";
 import { stroopsToDecimal } from "@/lib/format-stroops";
 import { truncateMiddle } from "@/lib/utils";
 import type { AccountInspectionResponse, InspectedClaimItem } from "@/stellar";
@@ -186,9 +187,15 @@ export function ClaimInspector() {
 
       if (!response.ok) {
         setResult(null);
+        const formatted = formatApiError(
+          response.status,
+          payload,
+          response.headers.get("Retry-After"),
+          "Failed to inspect account on Stellar Testnet.",
+        );
         setError({
-          code: payload.error?.code ?? "REQUEST_FAILED",
-          message: payload.error?.message ?? "Failed to inspect account on Stellar Testnet.",
+          code: formatted.code,
+          message: formatted.message,
           retryable: payload.error?.retryable ?? true,
         });
         return;
@@ -333,15 +340,16 @@ export function ClaimInspector() {
             </div>
           </div>
 
-          {!result.providerConnected ? (
-            <Alert variant="warning" title="Live Provider Not Connected (Milestone 5)">
-              Read-only ledger diagnosis is live on Stellar Testnet. Because no live provider
-              inventory service is connected yet, missing-trustline claims needing XLM funding
-              honestly report{" "}
-              <span className="font-mono font-semibold">UNAVAILABLE_PROVIDER_OFFLINE</span> rather
-              than showing fake quotes.
+          {result.providerConnected ? (
+            <Alert variant="success" title="Live Stellar Testnet Diagnosis">
+              Provider availability verified for eligible recovery routes.
             </Alert>
-          ) : null}
+          ) : (
+            <Alert variant="info" title="Live Stellar Testnet Diagnosis">
+              Read-only ledger diagnosis is live on Stellar Testnet. No active Testnet provider
+              inventory is currently configured on this instance for paid quotes.
+            </Alert>
+          )}
 
           {/* Account Summary Grid */}
           <section
