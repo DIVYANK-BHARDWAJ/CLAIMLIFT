@@ -1106,9 +1106,7 @@
     "misses": 908,
     "hitRatio": 0.7677
   },
-  "retryAfterSamples": [
-    "60"
-  ],
+  "retryAfterSamples": ["60"],
   "modeCD": {
     "totalDurationSec": 7.43,
     "quoteOk": 24,

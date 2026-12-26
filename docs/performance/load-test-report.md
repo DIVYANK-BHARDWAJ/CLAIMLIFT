@@ -22,6 +22,7 @@
    - Using `FOR UPDATE SKIP LOCKED`, 100 reconciliation jobs completed in `1.29s` (1 worker), `1.17s` (2 workers, `128.72 jobs/sec`), and `0.62s` (4 workers, `241.30 jobs/sec`) with **0 deadlocks** and **0 duplicate receipts**.
 
 ## Scope & Limitations
+
 - Condensed local durations (`15s` baseline, `10s`/stage ramp, `30s` sustained, `15s` burst) were used rather than multi-minute soak tests.
 - Quote/attempt/worker modes (`Mode C`, `Mode D`, `Mode E`) used mocked Horizon responses; no 100 real Stellar Testnet transactions were broadcast.
 - `POST /api/v1/auth/verify` in `authPrep` returned `401 INVALID_SIGNATURE` (`100/100`) because the load script signed raw UTF-8 rather than SEP-0053 canonical wallet payload, so `GET /api/v1/auth/session` and `GET /api/v1/attempts` were not exercised in the HTTP loop.

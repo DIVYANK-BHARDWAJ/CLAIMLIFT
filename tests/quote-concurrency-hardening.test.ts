@@ -147,7 +147,9 @@ describe("Quote Concurrency Error-Contract Mapping", () => {
       };
       expect(body.error.code).toBe(c.expectedCode);
       expect(body.error.retryable).toBe(true);
-      expect(body.error.message).not.toMatch(/SELECT|UPDATE|provider_inventories|postgres:\/\/|postgresql:\/\/|supersecret|secretpw|5432/i);
+      expect(body.error.message).not.toMatch(
+        /SELECT|UPDATE|provider_inventories|postgres:\/\/|postgresql:\/\/|supersecret|secretpw|5432/i,
+      );
     }
   });
 });
@@ -163,7 +165,9 @@ describeIfDb("Mixed Quote & Attempt Concurrency Hardening (PostgreSQL)", () => {
   });
 
   afterAll(async () => {
-    await prisma.transactionEvent.deleteMany({ where: { attempt: { sessionId: { startsWith: runId } } } });
+    await prisma.transactionEvent.deleteMany({
+      where: { attempt: { sessionId: { startsWith: runId } } },
+    });
     await prisma.idempotencyRecord.deleteMany({ where: { sessionId: { startsWith: runId } } });
     await prisma.attempt.deleteMany({ where: { sessionId: { startsWith: runId } } });
     await prisma.inventoryReservation.deleteMany({ where: { inventoryId } });
@@ -174,7 +178,9 @@ describeIfDb("Mixed Quote & Attempt Concurrency Hardening (PostgreSQL)", () => {
   });
 
   beforeEach(async () => {
-    await prisma.transactionEvent.deleteMany({ where: { attempt: { sessionId: { startsWith: runId } } } });
+    await prisma.transactionEvent.deleteMany({
+      where: { attempt: { sessionId: { startsWith: runId } } },
+    });
     await prisma.idempotencyRecord.deleteMany({ where: { sessionId: { startsWith: runId } } });
     await prisma.attempt.deleteMany({ where: { sessionId: { startsWith: runId } } });
     await prisma.inventoryReservation.deleteMany({ where: { inventoryId } });
@@ -390,7 +396,9 @@ describeIfDb("Mixed Quote & Attempt Concurrency Hardening (PostgreSQL)", () => {
     });
     expect(retryAttempt.quoteId).toBe(sample.quoteId);
 
-    const invAfter = await prisma.providerInventory.findUniqueOrThrow({ where: { id: inventoryId } });
+    const invAfter = await prisma.providerInventory.findUniqueOrThrow({
+      where: { id: inventoryId },
+    });
     expect(invAfter.availableAmountStroops).toBeGreaterThanOrEqual(0n);
     expect(invAfter.reservedAmountStroops).toBe(BigInt(quoteOk) * 5_500_000n);
 

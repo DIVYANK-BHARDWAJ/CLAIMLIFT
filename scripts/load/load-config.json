@@ -6,7 +6,12 @@
     "baseline": { "concurrency": 1, "durationSeconds": 300, "thinkTimeMs": 2000 },
     "ramp": { "stages": [1, 25, 50, 75, 100], "stageSeconds": 60, "thinkTimeMs": 2500 },
     "sustained": { "concurrency": 100, "durationSeconds": 600, "thinkTimeMs": 2500 },
-    "burst": { "baseConcurrency": 10, "burstConcurrency": 100, "burstSeconds": 30, "recoverySeconds": 20 }
+    "burst": {
+      "baseConcurrency": 10,
+      "burstConcurrency": 100,
+      "burstSeconds": 30,
+      "recoverySeconds": 20
+    }
   },
   "workerPressure": {
     "jobCount": 100,

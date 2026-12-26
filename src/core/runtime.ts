@@ -82,7 +82,9 @@ export function getRecoveryOrchestrator(): RecoveryOrchestrator {
                 platformFeeStroops: BigInt(quote.breakdown.platformFeeStroops),
                 estimatedNetworkFeeStroops: BigInt(quote.breakdown.estimatedNetworkFeeStroops),
                 trustlineReserveDeltaStroops: BigInt(quote.breakdown.trustlineReserveDeltaStroops),
-                expectedNetAssetAmountStroops: BigInt(quote.breakdown.expectedNetAssetAmountStroops),
+                expectedNetAssetAmountStroops: BigInt(
+                  quote.breakdown.expectedNetAssetAmountStroops,
+                ),
                 expectedRemainingSpendableXlmStroops: BigInt(
                   quote.breakdown.expectedRemainingSpendableXlmStroops,
                 ),
