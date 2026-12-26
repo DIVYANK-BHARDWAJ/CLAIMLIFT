@@ -3,12 +3,12 @@
 import { useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   Coins,
   Loader2,
   RefreshCw,
   Search,
-  ShieldCheck,
 } from "lucide-react";
 import {
   Alert,
@@ -50,94 +50,105 @@ function ClaimCard({ claim }: { claim: InspectedClaimItem }) {
     : "neutral";
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-lg font-bold tracking-tight text-ink tabular-nums">
+    <Card className="overflow-hidden">
+      <CardHeader className="pb-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-editorial text-3xl leading-none font-normal text-[#f2f0f7] tabular-nums">
                 {claim.rawAmount} {claim.assetCode}
               </span>
-              <Badge variant={dispositionVariant} className="font-mono">
+              <Badge variant={dispositionVariant} className="font-mono text-[10px]">
                 {eligibility ? eligibility.disposition : "UNSUPPORTED"}
               </Badge>
             </div>
-            <p className="font-mono text-xs text-ink-muted" title={claim.balanceId}>
+            <p className="font-mono text-[11.5px] text-ink-muted" title={claim.balanceId}>
               Balance ID: {truncateMiddle(claim.balanceId, 10, 10)}
             </p>
           </div>
           {claim.amountStroops ? (
-            <span className="shrink-0 rounded bg-surface-muted px-2 py-1 font-mono text-[11px] text-ink-secondary tabular-nums">
+            <span className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1 font-mono text-[11px] text-ink-secondary tabular-nums">
               {claim.amountStroops} stroops
             </span>
           ) : null}
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4">
-        <div className="grid gap-3 rounded-xl border border-border bg-[#0b0717]/65 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+      <CardContent className="space-y-5">
+        <div className="grid gap-5 border-t border-white/[0.07] pt-5 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <span className="block text-[11px] font-medium text-ink-muted uppercase">Asset</span>
-            <span className="font-mono font-medium text-ink">
+            <span className="block text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+              Asset
+            </span>
+            <span className="mt-1.5 block font-mono text-[13px] text-[#f2f0f7]">
               {claim.isNativeAsset ? "XLM (Native)" : claim.assetCode}
             </span>
           </div>
           <div className="min-w-0">
-            <span className="block text-[11px] font-medium text-ink-muted uppercase">Issuer</span>
+            <span className="block text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+              Issuer
+            </span>
             {claim.assetIssuer ? (
               <span
-                className="block truncate font-mono font-medium text-ink"
+                className="mt-1.5 block truncate font-mono text-[13px] text-[#f2f0f7]"
                 title={claim.assetIssuer}
               >
                 {truncateMiddle(claim.assetIssuer, 8, 8)}
               </span>
             ) : (
-              <span className="text-ink-muted">Native Ledger Asset</span>
+              <span className="mt-1.5 block text-[13px] text-ink-muted">Native Ledger Asset</span>
             )}
           </div>
           <div>
-            <span className="block text-[11px] font-medium text-ink-muted uppercase">
+            <span className="block text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
               Claimants / Predicate
             </span>
-            <span className="font-medium text-ink">
+            <span className="mt-1.5 block text-[13px] font-light text-[#e2dfea]">
               {claim.claimantsCount} — {claim.predicateSummary}
             </span>
           </div>
           <div>
-            <span className="block text-[11px] font-medium text-ink-muted uppercase">Sponsor</span>
-            <span className="font-mono text-ink" title={claim.sponsor ?? undefined}>
+            <span className="block text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+              Sponsor
+            </span>
+            <span
+              className="mt-1.5 block font-mono text-[13px] text-[#f2f0f7]"
+              title={claim.sponsor ?? undefined}
+            >
               {claim.sponsor ? truncateMiddle(claim.sponsor, 6, 6) : "None reported"}
             </span>
           </div>
         </div>
 
         {eligibility ? (
-          <div className="space-y-2.5 rounded-xl border border-border bg-[#0e091c]/80 p-4 text-xs">
+          <div className="space-y-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-[11px] font-semibold text-ink">
+              <span className="font-mono text-[11px] font-medium text-white">
                 {eligibility.reasonCode}
               </span>
               <span className="font-mono text-[11px] text-ink-muted">
                 Policy: {eligibility.policyVersion}
               </span>
             </div>
-            <p className="leading-5 text-ink-secondary">{eligibility.explanation}</p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 text-[11px] text-ink-muted">
+            <p className="text-[13px] leading-6 font-light text-ink-secondary">
+              {eligibility.explanation}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-white/[0.06] pt-3 text-[11.5px] text-ink-muted">
               <span>
                 Est. required XLM:{" "}
-                <strong className="font-mono text-ink tabular-nums">
+                <strong className="font-mono font-medium text-[#f2f0f7] tabular-nums">
                   {stroopsToDecimal(eligibility.estimatedRequiredXlmStroops)} XLM
                 </strong>
               </span>
               <span>
                 Provider-funded route:{" "}
-                <strong className="text-ink">
+                <strong className="font-medium text-[#f2f0f7]">
                   {eligibility.providerFundedRoutePermitted ? "Permitted" : "Not permitted"}
                 </strong>
               </span>
             </div>
             {eligibility.requiredConditions.length > 0 ? (
-              <ul className="list-disc space-y-1 pl-4 text-ink-secondary">
+              <ul className="list-disc space-y-1.5 pl-4 font-light text-ink-secondary">
                 {eligibility.requiredConditions.map((cond) => (
                   <li key={cond}>{cond}</li>
                 ))}
@@ -220,15 +231,16 @@ export function ClaimInspector() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Search Card */}
+    <div className="space-y-8">
+      {/* Minimal Editorial Input Panel */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Read-Only Testnet Account Inspection</CardTitle>
-            <Badge variant="testnet" className="font-mono uppercase">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] tracking-[0.14em] text-ink-muted uppercase">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
               Horizon Testnet
-            </Badge>
+            </span>
           </div>
           <CardDescription>
             Enter any Stellar Testnet public key (G...). Never enter a secret key (S...).
@@ -238,7 +250,7 @@ export function ClaimInspector() {
           <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
             <div className="relative flex-1">
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-ink-muted"
                 aria-hidden="true"
               />
               <input
@@ -249,22 +261,26 @@ export function ClaimInspector() {
                 aria-label="Stellar Testnet public key"
                 autoComplete="off"
                 spellCheck={false}
-                className="h-11 w-full rounded-xl border border-border-strong bg-[#0b0717]/80 pr-3 pl-9 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-purple-400/70 focus:ring-2 focus:ring-purple-500/25 focus:outline-none sm:text-sm"
+                className="h-12 w-full rounded-full border border-white/[0.12] bg-[#050509] pr-4 pl-11 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-[#9b6df6]/70 focus:ring-2 focus:ring-[#9b6df6]/20 focus:outline-none sm:text-[13px]"
               />
             </div>
-            <Button type="submit" size="lg" disabled={isLoading} className="h-11 shrink-0">
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Inspecting...
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                  Inspect Account
-                </>
-              )}
-            </Button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="group inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-3 rounded-full border border-white/18 bg-[#08080c] pr-6 pl-2 text-[13.5px] font-medium text-white transition-all duration-200 hover:border-white/35 hover:bg-[#11111a] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f3ece0] text-[#0b0a0e]">
+                {isLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowUpRight
+                    className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-[1px] group-hover:-translate-y-[1px]"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+              <span>{isLoading ? "Inspecting..." : "Inspect Account"}</span>
+            </button>
           </form>
         </CardContent>
       </Card>
@@ -272,7 +288,7 @@ export function ClaimInspector() {
       {/* Error State */}
       {error ? (
         <Alert variant="danger" title={`Inspection Error (${error.code})`}>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span>{error.message}</span>
             {error.retryable ? (
               <Button
@@ -290,41 +306,42 @@ export function ClaimInspector() {
         </Alert>
       ) : null}
 
-      {/* Initial Empty Prompt */}
+      {/* Restrained Empty State */}
       {!result && !error && !isLoading ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-purple-400/25 bg-purple-500/12 text-purple-300">
-              <Coins className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <h3 className="mt-3 text-sm font-semibold text-ink">No account inspected yet</h3>
-            <p className="mt-1 max-w-md text-xs leading-5 text-ink-secondary">
-              Paste a Stellar Testnet public key above to fetch live account balances, reserves, and
-              pending claimable balances from Horizon Testnet. No mock data is shown as live ledger
-              state.
-            </p>
-          </CardContent>
-        </Card>
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.01] px-6 py-20 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.1] text-[#9b6df6]">
+            <Coins className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h3 className="font-editorial mt-5 text-2xl text-[#f2f0f7]">No account inspected yet</h3>
+          <p className="mt-2 max-w-md text-[13.5px] leading-6 font-light text-ink-muted">
+            Paste a Stellar Testnet public key above to fetch live account balances, reserves, and
+            pending claimable balances from Horizon Testnet. No mock data is shown as live ledger
+            state.
+          </p>
+        </div>
       ) : null}
 
       {/* Live Inspection Results */}
       {result ? (
-        <div className="space-y-6">
-          {/* Source & Freshness Metadata */}
-          <div className="claimlift-glass flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="testnet" className="font-mono">
+        <div className="space-y-8">
+          {/* Source & Freshness Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant="testnet" className="font-mono text-[10px]">
                 {result.dataSource}
               </Badge>
-              <Badge variant={result.isLedgerFresh ? "eligible" : "blocked"}>
+              <Badge
+                variant={result.isLedgerFresh ? "eligible" : "blocked"}
+                className="text-[10px]"
+              >
                 {result.isLedgerFresh ? "Fresh Ledger" : "Stale Ledger"}
               </Badge>
               <span className="font-mono text-ink-secondary tabular-nums">
                 Ledger #{result.ledgerSequence}
               </span>
             </div>
-            <div className="flex items-center gap-3 text-ink-muted">
-              <span className="font-mono">{result.observedAt}</span>
+            <div className="flex items-center gap-4 text-ink-muted">
+              <span className="font-mono text-[11px]">{result.observedAt}</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -351,105 +368,100 @@ export function ClaimInspector() {
             </Alert>
           )}
 
-          {/* Account Summary Grid */}
+          {/* Account Summary Row (Clean Hairline Separators instead of 4 boxy cards) */}
           <section
             aria-label="Account summary"
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+            className="grid gap-6 border-y border-white/[0.07] py-7 sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-white/[0.07]"
           >
-            <Card>
-              <CardContent className="p-4">
-                <span className="text-[11px] font-medium text-ink-muted uppercase">
-                  Account Status
-                </span>
-                <div className="mt-1.5 flex items-center gap-2">
-                  {result.account.exists ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-status-eligible" aria-hidden="true" />
-                      <span className="text-sm font-semibold text-ink">Active on Testnet</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="h-4 w-4 text-status-blocked" aria-hidden="true" />
-                      <span className="text-sm font-semibold text-ink">Not Created</span>
-                    </>
-                  )}
-                </div>
-                <p
-                  className="mt-1 truncate font-mono text-[11px] text-ink-muted"
-                  title={result.account.accountId}
-                >
-                  {truncateMiddle(result.account.accountId, 8, 8)}
-                </p>
-              </CardContent>
-            </Card>
+            <div className="lg:pr-6">
+              <span className="text-[10px] font-medium tracking-[0.2em] text-ink-muted uppercase">
+                Account Status
+              </span>
+              <div className="mt-2.5 flex items-center gap-2">
+                {result.account.exists ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-status-eligible" aria-hidden="true" />
+                    <span className="text-sm font-medium text-[#f2f0f7]">Active on Testnet</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-4 w-4 text-status-blocked" aria-hidden="true" />
+                    <span className="text-sm font-medium text-[#f2f0f7]">Not Created</span>
+                  </>
+                )}
+              </div>
+              <p
+                className="mt-1.5 truncate font-mono text-[11px] text-ink-muted"
+                title={result.account.accountId}
+              >
+                {truncateMiddle(result.account.accountId, 8, 8)}
+              </p>
+            </div>
 
-            <Card>
-              <CardContent className="p-4">
-                <span className="text-[11px] font-medium text-ink-muted uppercase">
-                  XLM Balance
-                </span>
-                <p className="mt-1.5 font-mono text-lg font-bold text-ink tabular-nums">
-                  {stroopsToDecimal(result.account.xlmBalanceStroops)} XLM
-                </p>
-                <p className="mt-1 font-mono text-[11px] text-ink-muted tabular-nums">
-                  Min reserve: {stroopsToDecimal(result.account.minimumReserveStroops)} XLM
-                </p>
-              </CardContent>
-            </Card>
+            <div className="lg:px-6">
+              <span className="text-[10px] font-medium tracking-[0.2em] text-ink-muted uppercase">
+                XLM Balance
+              </span>
+              <p className="mt-2 font-mono text-2xl font-medium text-white tabular-nums">
+                {stroopsToDecimal(result.account.xlmBalanceStroops)}{" "}
+                <span className="text-xs font-normal text-ink-muted">XLM</span>
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-ink-muted tabular-nums">
+                Min reserve: {stroopsToDecimal(result.account.minimumReserveStroops)} XLM
+              </p>
+            </div>
 
-            <Card>
-              <CardContent className="p-4">
-                <span className="text-[11px] font-medium text-ink-muted uppercase">
-                  Spendable XLM
-                </span>
-                <p className="mt-1.5 font-mono text-lg font-bold text-ink tabular-nums">
-                  {stroopsToDecimal(result.account.spendableXlmStroops)} XLM
-                </p>
-                <p className="mt-1 text-[11px] text-ink-muted">
-                  Above current minimum balance reserve
-                </p>
-              </CardContent>
-            </Card>
+            <div className="lg:px-6">
+              <span className="text-[10px] font-medium tracking-[0.2em] text-ink-muted uppercase">
+                Spendable XLM
+              </span>
+              <p className="mt-2 font-mono text-2xl font-medium text-white tabular-nums">
+                {stroopsToDecimal(result.account.spendableXlmStroops)}{" "}
+                <span className="text-xs font-normal text-ink-muted">XLM</span>
+              </p>
+              <p className="mt-1 text-[11px] font-light text-ink-muted">
+                Above current minimum balance reserve
+              </p>
+            </div>
 
-            <Card>
-              <CardContent className="p-4">
-                <span className="text-[11px] font-medium text-ink-muted uppercase">
-                  Trustlines / Sequence
+            <div className="lg:pl-6">
+              <span className="text-[10px] font-medium tracking-[0.2em] text-ink-muted uppercase">
+                Trustlines / Sequence
+              </span>
+              <p className="mt-2 font-mono text-2xl font-medium text-white tabular-nums">
+                {result.account.trustlines.length}{" "}
+                <span className="text-xs font-normal text-ink-muted">
+                  trustline{result.account.trustlines.length === 1 ? "" : "s"}
                 </span>
-                <p className="mt-1.5 font-mono text-lg font-bold text-ink tabular-nums">
-                  {result.account.trustlines.length} trustline
-                  {result.account.trustlines.length === 1 ? "" : "s"}
-                </p>
-                <p className="mt-1 truncate font-mono text-[11px] text-ink-muted tabular-nums">
-                  Seq: {result.account.sequence ?? "N/A"}
-                </p>
-              </CardContent>
-            </Card>
+              </p>
+              <p className="mt-1 truncate font-mono text-[11px] text-ink-muted tabular-nums">
+                Seq: {result.account.sequence ?? "N/A"}
+              </p>
+            </div>
           </section>
 
           {/* Claimable Balances List */}
-          <section aria-label="Claimable balances" className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold tracking-tight text-ink">
-                Pending Claimable Balances ({result.claims.length})
+          <section aria-label="Claimable balances" className="space-y-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-editorial text-3xl text-[#f2f0f7]">
+                Pending Claimable Balances{" "}
+                <span className="font-mono text-lg text-ink-muted">({result.claims.length})</span>
               </h2>
-              <span className="text-xs text-ink-muted">
+              <span className="text-xs font-light text-ink-muted">
                 Read-only snapshot — does not prove settlement
               </span>
             </div>
 
             {result.claims.length === 0 ? (
-              <Card>
-                <CardContent className="py-10 text-center">
-                  <p className="text-sm font-medium text-ink">
-                    No pending claimable balances found
-                  </p>
-                  <p className="mt-1 text-xs text-ink-secondary">
-                    Horizon Testnet returned zero claimable balances listing this account as a
-                    claimant.
-                  </p>
-                </CardContent>
-              </Card>
+              <div className="rounded-2xl border border-dashed border-white/[0.1] px-6 py-14 text-center">
+                <p className="font-editorial text-2xl text-[#f2f0f7]">
+                  No pending claimable balances found
+                </p>
+                <p className="mt-1.5 text-[13px] font-light text-ink-muted">
+                  Horizon Testnet returned zero claimable balances listing this account as a
+                  claimant.
+                </p>
+              </div>
             ) : (
               <div className="space-y-4">
                 {result.claims.map((claim) => (

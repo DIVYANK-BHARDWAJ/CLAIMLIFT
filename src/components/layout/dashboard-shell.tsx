@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, Globe, KeyRound, Menu, Radio, X } from "lucide-react";
+import { ChevronDown, Menu, X } from "lucide-react";
 import { STELLAR_TESTNET_HORIZON_URL, STELLAR_TESTNET_PASSPHRASE } from "@/config/env";
 import { cn } from "@/lib/utils";
 import { WalletProvider } from "@/lib/wallet";
-import { BrandMark, StellarMark } from "./brand-mark";
+import { BrandMark } from "./brand-mark";
 import { NAV_ITEMS } from "./nav-items";
 import { WalletButton } from "./wallet-button";
 
@@ -16,152 +16,6 @@ export interface DashboardShellProps {
 }
 
 const HORIZON_HOST = new URL(STELLAR_TESTNET_HORIZON_URL).hostname;
-
-function SidebarContent({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
-  const pathname = usePathname();
-
-  return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-[#0a0614]">
-      {/* Subtle purple ambient wave at bottom of sidebar */}
-      <svg
-        viewBox="0 0 320 260"
-        fill="none"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-64 w-full opacity-80"
-        aria-hidden="true"
-      >
-        <defs>
-          <radialGradient id="sidebar-glow" cx="25%" cy="72%" r="72%">
-            <stop offset="0%" stopColor="#9333ea" stopOpacity="0.45" />
-            <stop offset="55%" stopColor="#4c1d95" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#0a0614" stopOpacity="0" />
-          </radialGradient>
-          <linearGradient id="sidebar-arc" x1="0" y1="210" x2="320" y2="120">
-            <stop offset="0%" stopColor="#a855f7" stopOpacity="0.15" />
-            <stop offset="48%" stopColor="#c084fc" stopOpacity="0.7" />
-            <stop offset="100%" stopColor="#7c3aed" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <rect width="320" height="260" fill="url(#sidebar-glow)" />
-        <path
-          d="M-20 198 C 80 155, 190 120, 340 162"
-          stroke="url(#sidebar-arc)"
-          strokeWidth="2.5"
-          fill="none"
-        />
-        <path
-          d="M-20 206 C 95 162, 185 132, 340 174"
-          stroke="url(#sidebar-arc)"
-          strokeWidth="1"
-          strokeOpacity="0.45"
-          fill="none"
-        />
-      </svg>
-
-      {/* Brand Header */}
-      <Link
-        href="/"
-        onClick={() => onNavigate?.()}
-        className="relative z-10 flex items-center gap-3 px-5 pt-6 pb-7"
-      >
-        <BrandMark className="h-8 w-8 shrink-0" />
-        <div className="min-w-0">
-          <span className="block text-[19px] leading-none font-bold tracking-tight text-white">
-            CLAIMLIFT
-          </span>
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className="truncate text-[11px] text-ink-muted">
-              Stellar Recovery Infrastructure
-            </span>
-            <span className="shrink-0 rounded-full border border-purple-400/25 bg-purple-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200">
-              v2.0
-            </span>
-          </div>
-        </div>
-      </Link>
-
-      {/* Primary Navigation */}
-      <nav className="relative z-10 flex-1 space-y-1.5 px-3" aria-label="Primary navigation">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => {
-                onNavigate?.();
-              }}
-              className={cn(
-                "group relative flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200",
-                isActive
-                  ? "border border-purple-400/30 bg-gradient-to-r from-[#7c3aed]/90 via-[#5b21b6]/55 to-[#241345]/25 text-white shadow-[0_6px_22px_rgba(124,58,237,0.28)]"
-                  : "border border-transparent text-ink-secondary hover:bg-purple-500/10 hover:text-white",
-              )}
-            >
-              <Icon
-                className={cn(
-                  "h-4.5 w-4.5 shrink-0 transition-colors",
-                  isActive ? "text-white" : "text-ink-muted group-hover:text-purple-200",
-                )}
-                aria-hidden="true"
-              />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
-
-      {/* Stellar Testnet Bottom Panel */}
-      <div className="relative z-10 p-4">
-        <div className="rounded-2xl border border-purple-400/20 bg-[#120b24]/85 p-4 backdrop-blur-md">
-          <div className="flex items-center gap-2.5 text-white">
-            <StellarMark className="h-5 w-5 text-emerald-300" />
-            <span className="text-sm font-semibold tracking-tight">Stellar Testnet</span>
-          </div>
-
-          <dl className="mt-3.5 space-y-2 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="flex items-center gap-1.5 text-ink-muted">
-                <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Network</span>
-              </dt>
-              <dd className="font-medium text-ink">Testnet</dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="flex items-center gap-1.5 text-ink-muted">
-                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Horizon</span>
-              </dt>
-              <dd
-                className="max-w-[140px] truncate font-mono text-[11px] text-ink-secondary"
-                title={STELLAR_TESTNET_HORIZON_URL}
-              >
-                {HORIZON_HOST}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="flex items-center gap-1.5 text-ink-muted">
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Passphrase</span>
-              </dt>
-              <dd className="font-medium text-ink-secondary" title={STELLAR_TESTNET_PASSPHRASE}>
-                Stellar Testnet
-              </dd>
-            </div>
-          </dl>
-
-          <div className="mt-4">
-            <span className="inline-flex items-center rounded-md border border-purple-400/30 bg-purple-500/18 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-purple-200 uppercase">
-              ENV: DEVELOPMENT
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function NetworkStatusSelector() {
   const [open, setOpen] = useState(false);
@@ -179,21 +33,26 @@ function NetworkStatusSelector() {
   }, [open]);
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" data-testid="testnet-banner">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="inline-flex h-10 cursor-pointer items-center gap-2.5 rounded-xl border border-border-strong bg-[#150f27]/85 px-4 text-xs font-medium text-ink transition-colors hover:border-purple-400/45 hover:bg-[#1c1434]"
+        title="Stellar Testnet Only — Mainnet is unsupported. Never enter a secret key."
+        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-white/[0.12] bg-[#0a0a10]/80 px-3.5 text-[12px] font-medium tracking-[-0.01em] text-ink transition-colors hover:border-white/25 hover:bg-white/[0.06]"
       >
         <span
-          className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
+          className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
           aria-hidden="true"
         />
-        <span>Stellar Testnet</span>
+        <span className="hidden sm:inline">Stellar Testnet</span>
+        <span className="sm:hidden">Testnet</span>
         <ChevronDown
-          className={cn("h-3.5 w-3.5 text-ink-muted transition-transform", open && "rotate-180")}
+          className={cn(
+            "h-3 w-3 text-ink-muted transition-transform duration-200",
+            open && "rotate-180",
+          )}
           aria-hidden="true"
         />
       </button>
@@ -202,21 +61,20 @@ function NetworkStatusSelector() {
         <div
           role="dialog"
           aria-label="Active Stellar network details"
-          className="claimlift-glass absolute top-full left-0 z-50 mt-2 w-80 rounded-xl border border-border-strong p-4 text-xs"
+          className="absolute top-full right-0 z-50 mt-2.5 w-80 rounded-2xl border border-white/12 bg-[#0a0a10]/95 p-4 text-xs shadow-2xl backdrop-blur-xl"
         >
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-white">Stellar Testnet Only</span>
+            <span className="font-medium text-white">Stellar Testnet Only</span>
             <span className="rounded-full border border-status-eligible-border bg-status-eligible-bg px-2 py-0.5 font-mono text-[10px] text-status-eligible">
               ACTIVE
             </span>
           </div>
           <p className="mt-2 leading-5 text-ink-secondary">
-            Mainnet is explicitly disabled for this MVP. No real-value assets or live funds are
-            processed.
+            Mainnet is unsupported for this MVP. Never use real-value assets or enter a secret key.
           </p>
-          <div className="mt-3 space-y-1.5 border-t border-border pt-3 font-mono text-[11px]">
+          <div className="mt-3 space-y-1.5 border-t border-white/8 pt-3 font-mono text-[11px]">
             <div className="flex justify-between gap-2">
-              <span className="text-ink-muted">Horizon:</span>
+              <span className="text-ink-muted">Horizon</span>
               <span className="truncate text-ink">{HORIZON_HOST}</span>
             </div>
             <div className="text-ink-muted">
@@ -230,85 +88,123 @@ function NetworkStatusSelector() {
 }
 
 export function DashboardShell({ children }: DashboardShellProps) {
+  const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isHome = pathname === "/";
 
   return (
     <WalletProvider>
-      <div className="relative flex min-h-screen bg-canvas text-ink">
-        {/* Global ambient midnight-purple glows */}
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
-          <div className="absolute -top-48 right-[8%] h-[420px] w-[620px] rounded-full bg-purple-700/18 blur-[120px]" />
-          <div className="absolute top-[38%] left-[18%] h-[340px] w-[420px] rounded-full bg-violet-800/12 blur-[120px]" />
-        </div>
+      <div className="relative flex min-h-screen flex-col bg-[#050509] text-ink">
+        {/* Seamless transparent header overlaid on the home hero */}
+        <header
+          className={cn(
+            "z-40 h-[76px] w-full",
+            isHome
+              ? "absolute inset-x-0 top-0 bg-transparent"
+              : "sticky top-0 border-b border-white/[0.06] bg-[#050509]/85 backdrop-blur-md",
+          )}
+        >
+          <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-6 sm:px-10 lg:px-14">
+            {/* Left: 4-point star + ClaimLift + v2.0 */}
+            <div className="flex min-w-0 items-center gap-3.5">
+              <Link href="/" className="group flex items-center gap-2.5">
+                <BrandMark className="h-[24px] w-[24px] transition-transform duration-500 group-hover:rotate-12" />
+                <span className="font-editorial text-[27px] leading-none font-normal tracking-[-0.01em] text-[#f2f0f7]">
+                  ClaimLift
+                </span>
+              </Link>
+              <span className="hidden items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-[3px] font-mono text-[10px] text-ink-secondary sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#a878f8]" aria-hidden="true" />
+                v2.0
+              </span>
+            </div>
 
-        {/* Desktop Sidebar (~272-292px matching ~300px on 1640px desktop) */}
-        <aside className="hidden w-[272px] shrink-0 border-r border-border lg:block xl:w-[292px]">
-          <div className="sticky top-0 h-screen">
-            <SidebarContent />
-          </div>
-        </aside>
+            {/* Center: Horizontal Navigation matching reference spacing & short purple underline */}
+            <nav aria-label="Primary navigation" className="hidden items-center gap-9 md:flex">
+              {NAV_ITEMS.map((item) => {
+                const isActive =
+                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
 
-        {/* Mobile Drawer */}
-        {mobileMenuOpen ? (
-          <div className="fixed inset-0 z-50 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-black/65 backdrop-blur-xs"
-              aria-hidden="true"
-              onClick={() => setMobileMenuOpen(false)}
-            />
-            <div className="relative flex w-[280px] max-w-[82vw] flex-col border-r border-border-strong bg-[#0a0614] shadow-2xl">
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      "relative py-2.5 text-[13px] font-medium tracking-[-0.005em] transition-colors duration-200",
+                      isActive ? "text-white" : "text-[#9c99ab] hover:text-white/90",
+                    )}
+                  >
+                    <span>{item.label}</span>
+                    {isActive ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-[#9b6df6]"
+                      />
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            {/* Right: Stellar Testnet pill + real WalletButton */}
+            <div className="flex items-center gap-2.5">
+              <NetworkStatusSelector />
+              <div className="hidden sm:block">
+                <WalletButton />
+              </div>
               <button
                 type="button"
-                aria-label="Close navigation menu"
-                onClick={() => setMobileMenuOpen(false)}
-                className="absolute top-5 right-4 z-20 cursor-pointer rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-white"
+                aria-label="Toggle navigation menu"
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-white/[0.03] text-ink-secondary hover:text-white md:hidden"
               >
-                <X className="h-4 w-4" />
+                {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
               </button>
-              <SidebarContent onNavigate={() => setMobileMenuOpen(false)} />
+            </div>
+          </div>
+        </header>
+
+        {/* Mobile Dropdown Navigation */}
+        {mobileMenuOpen ? (
+          <div className="fixed inset-x-0 top-[76px] z-30 border-b border-white/10 bg-[#07070c]/98 p-5 backdrop-blur-xl md:hidden">
+            <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
+              {NAV_ITEMS.map((item) => {
+                const isActive =
+                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={cn(
+                      "rounded-xl px-4 py-3 text-sm font-medium transition-colors",
+                      isActive
+                        ? "bg-white/[0.06] text-white"
+                        : "text-ink-secondary hover:bg-white/[0.04] hover:text-white",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="mt-4 border-t border-white/8 pt-4">
+              <WalletButton />
             </div>
           </div>
         ) : null}
 
-        {/* Main Content Column */}
-        <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-[72px] items-center justify-between gap-4 border-b border-border bg-[#07040f]/75 px-4 backdrop-blur-md sm:px-6 lg:px-8">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                aria-label="Open navigation menu"
-                onClick={() => setMobileMenuOpen(true)}
-                className="cursor-pointer rounded-xl border border-border-strong bg-surface p-2 text-ink-secondary hover:text-white lg:hidden"
-              >
-                <Menu className="h-4.5 w-4.5" />
-              </button>
-              <NetworkStatusSelector />
-            </div>
-
-            <div className="flex items-center gap-3">
-              <WalletButton />
-            </div>
-          </header>
-
-          <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-            <div className="mx-auto max-w-[1320px] space-y-6">
-              <div
-                role="note"
-                data-testid="testnet-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100"
-              >
-                <span className="font-medium">
-                  <strong className="font-semibold text-amber-200">Stellar Testnet Only:</strong>{" "}
-                  Mainnet is unsupported. Do not use real-value assets. Never enter a secret key.
-                </span>
-                <span className="font-mono text-[11px] text-amber-200/80">
-                  Test SDF Network ; September 2015
-                </span>
-              </div>
+        {/* Main Content */}
+        <main className="relative z-10 flex-1">
+          {isHome ? (
+            children
+          ) : (
+            <div className="mx-auto max-w-[1280px] px-5 py-10 sm:px-8 lg:px-12 lg:py-14">
               {children}
             </div>
-          </main>
-        </div>
+          )}
+        </main>
       </div>
     </WalletProvider>
   );

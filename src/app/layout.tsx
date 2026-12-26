@@ -1,24 +1,32 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Cormorant_Garamond, Geist, Geist_Mono } from "next/font/google";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import "./globals.css";
 
-const inter = Inter({
+const geist = Geist({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-geist",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const geistMono = Geist_Mono({
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+  variable: "--font-geist-mono",
+  display: "swap",
+});
+
+const cormorantGaramond = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600"],
+  style: ["normal", "italic"],
+  variable: "--font-cormorant",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "CLAIMLIFT — Autonomous Stellar Payment Recovery (Testnet)",
+  title: "ClaimLift — Stellar Recovery Infrastructure",
   description:
-    "Diagnose blocked Stellar claimable balances, compare deterministic recovery options, coordinate dual-signature settlement, and verify ledger receipts.",
+    "Diagnose blocked Stellar claimable balances, recover assets via deterministic dual-signature settlement, and independently verify every receipt.",
 };
 
 export default function RootLayout({
@@ -27,7 +35,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
+    <html
+      lang="en"
+      className={`${geist.variable} ${geistMono.variable} ${cormorantGaramond.variable} dark`}
+    >
       <body className="bg-canvas font-sans text-ink antialiased">
         <DashboardShell>{children}</DashboardShell>
       </body>

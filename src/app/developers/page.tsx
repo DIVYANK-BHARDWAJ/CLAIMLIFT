@@ -1,5 +1,6 @@
 import { Code2, Cpu, Database, LockKeyhole, ShieldCheck } from "lucide-react";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { PageHeader } from "@/components/layout/page-header";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 import { STELLAR_TESTNET_HORIZON_URL, STELLAR_TESTNET_PASSPHRASE } from "@/config/env";
 
 const API_ENDPOINTS = [
@@ -56,89 +57,81 @@ const INTEGRATION_PORTS = [
 
 export default function DevelopersPage() {
   return (
-    <div className="animate-fade-up space-y-6">
-      <div>
-        <div className="mb-2 flex items-center gap-2">
-          <Badge variant="brand">Developer Reference</Badge>
-          <Badge variant="testnet">Testnet Only</Badge>
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Developers & Integration Surface
-        </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-ink-secondary">
-          Typed REST endpoints, repository ports for PostgreSQL integration, and deterministic
-          recovery boundaries for Stellar Testnet.
-        </p>
-      </div>
+    <div className="animate-fade-up space-y-10">
+      <PageHeader
+        eyebrow="Developer Reference"
+        title={
+          <>
+            Developers &amp; <span className="text-[#9b6df6] italic">Integration</span>
+          </>
+        }
+        description="Typed REST endpoints, repository ports for PostgreSQL integration, and deterministic recovery boundaries for Stellar Testnet."
+      />
 
       {/* Network Constants */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
-              <ShieldCheck className="h-4 w-4 text-status-eligible" aria-hidden="true" />
-              <span>Network Passphrase</span>
-            </div>
-            <p className="mt-2 font-mono text-xs break-all text-white">
-              {STELLAR_TESTNET_PASSPHRASE}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
-              <Cpu className="h-4 w-4 text-purple-300" aria-hidden="true" />
-              <span>Horizon Endpoint</span>
-            </div>
-            <p className="mt-2 font-mono text-xs break-all text-white">
-              {STELLAR_TESTNET_HORIZON_URL}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
-              <LockKeyhole className="h-4 w-4 text-amber-300" aria-hidden="true" />
-              <span>Signing Policy</span>
-            </div>
-            <p className="mt-2 text-xs text-ink-secondary">
-              Canonical 4-operation atomic TX only. No blind signing, memos, or fee-bump envelopes.
-            </p>
-          </CardContent>
-        </Card>
+      <div className="grid divide-y divide-white/[0.07] rounded-2xl border border-white/[0.08] bg-[#09090f]/90 md:grid-cols-3 md:divide-x md:divide-y-0">
+        <div className="p-6">
+          <div className="flex items-center gap-2 text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+            <ShieldCheck className="h-3.5 w-3.5 text-status-eligible" aria-hidden="true" />
+            <span>Network Passphrase</span>
+          </div>
+          <p className="mt-3 font-mono text-[13px] break-all text-[#f2f0f7]">
+            {STELLAR_TESTNET_PASSPHRASE}
+          </p>
+        </div>
+        <div className="p-6">
+          <div className="flex items-center gap-2 text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+            <Cpu className="h-3.5 w-3.5 text-[#9b6df6]" aria-hidden="true" />
+            <span>Horizon Endpoint</span>
+          </div>
+          <p className="mt-3 font-mono text-[13px] break-all text-[#f2f0f7]">
+            {STELLAR_TESTNET_HORIZON_URL}
+          </p>
+        </div>
+        <div className="p-6">
+          <div className="flex items-center gap-2 text-[10px] font-medium tracking-[0.16em] text-ink-muted uppercase">
+            <LockKeyhole className="h-3.5 w-3.5 text-status-testnet" aria-hidden="true" />
+            <span>Signing Policy</span>
+          </div>
+          <p className="mt-3 text-[13px] leading-relaxed font-light text-[#a8a4b8]">
+            Canonical 4-operation atomic TX only. No blind signing, memos, or fee-bump envelopes.
+          </p>
+        </div>
       </div>
 
       {/* API Routes Table */}
-      <Card>
+      <Card className="overflow-hidden">
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <Code2 className="h-5 w-5 text-purple-300" aria-hidden="true" />
+          <div className="flex items-center gap-2.5">
+            <Code2 className="h-4 w-4 text-[#9b6df6]" aria-hidden="true" />
             <CardTitle>REST API Endpoints</CardTitle>
           </div>
           <CardDescription>
-            Thin Next.js route handlers delegating directly to pure domain & core services
+            Thin Next.js route handlers delegating directly to pure domain &amp; core services
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-[#0b0717]/70">
+        <CardContent className="p-0">
+          <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]">
             {API_ENDPOINTS.map((ep) => (
               <div
                 key={`${ep.method}-${ep.path}`}
-                className="flex flex-col gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 px-6 py-3.5 text-xs transition-colors hover:bg-white/[0.015] sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3.5">
                   <span
                     className={
                       ep.method === "GET"
-                        ? "w-12 shrink-0 rounded-md border border-status-eligible-border bg-status-eligible-bg py-0.5 text-center font-mono text-[10px] font-semibold text-status-eligible"
-                        : "w-12 shrink-0 rounded-md border border-brand-border bg-brand-subtle py-0.5 text-center font-mono text-[10px] font-semibold text-purple-200"
+                        ? "w-12 shrink-0 rounded-full border border-status-eligible-border bg-status-eligible-bg py-0.5 text-center font-mono text-[10px] font-medium text-status-eligible"
+                        : "w-12 shrink-0 rounded-full border border-white/[0.14] bg-white/[0.04] py-0.5 text-center font-mono text-[10px] font-medium text-[#cbb4fb]"
                     }
                   >
                     {ep.method}
                   </span>
-                  <code className="truncate font-mono text-white">{ep.path}</code>
+                  <code className="truncate font-mono text-[12.5px] text-[#f2f0f7]">{ep.path}</code>
                 </div>
-                <span className="text-ink-muted sm:text-right">{ep.desc}</span>
+                <span className="text-[12.5px] font-light text-ink-muted sm:text-right">
+                  {ep.desc}
+                </span>
               </div>
             ))}
           </div>
@@ -146,26 +139,32 @@ export default function DevelopersPage() {
       </Card>
 
       {/* Integration Ports */}
-      <Card>
+      <Card className="overflow-hidden">
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <Database className="h-5 w-5 text-purple-300" aria-hidden="true" />
-            <CardTitle>Persistence & Provider Ports</CardTitle>
+          <div className="flex items-center gap-2.5">
+            <Database className="h-4 w-4 text-[#9b6df6]" aria-hidden="true" />
+            <CardTitle>Persistence &amp; Provider Ports</CardTitle>
           </div>
           <CardDescription>
             Member 2 plugs PostgreSQL repositories and live provider inventory into these interfaces
             without modifying recovery orchestration
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {INTEGRATION_PORTS.map((port) => (
+        <CardContent className="p-0">
+          <div className="grid border-t border-white/[0.07] text-xs sm:grid-cols-2 lg:grid-cols-4">
+            {INTEGRATION_PORTS.map((port, idx) => (
               <div
                 key={port.name}
-                className="rounded-xl border border-border bg-[#0b0717]/70 p-3.5 text-xs"
+                className={`p-5 transition-colors hover:bg-white/[0.015] ${
+                  idx < 4 ? "border-b border-white/[0.07]" : ""
+                } ${idx === 4 || idx === 5 ? "border-b border-white/[0.07] lg:border-b-0" : ""} ${
+                  idx === 6 ? "border-b border-white/[0.07] sm:border-b-0" : ""
+                } ${idx % 4 !== 3 ? "lg:border-r lg:border-white/[0.07]" : ""} ${
+                  idx % 2 === 0 ? "sm:border-r sm:border-white/[0.07]" : ""
+                }`}
               >
-                <p className="font-mono font-semibold text-white">{port.name}</p>
-                <p className="mt-1 font-mono text-[11px] text-ink-muted">{port.layer}</p>
+                <p className="font-mono text-[12.5px] text-[#f2f0f7]">{port.name}</p>
+                <p className="mt-1.5 font-mono text-[11px] text-ink-muted">{port.layer}</p>
               </div>
             ))}
           </div>

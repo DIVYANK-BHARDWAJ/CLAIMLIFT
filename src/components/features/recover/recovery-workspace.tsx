@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  ArrowUpRight,
   CheckCircle2,
   Clock,
   Loader2,
@@ -348,7 +349,7 @@ export function RecoveryWorkspace() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <Alert variant="warning" title="Stellar Testnet Recovery & Signature Disclosure">
         Recovery runs exclusively on Stellar Testnet (Mainnet is unsupported). No secret key is ever
         requested. Provider-funded XLM is an outright transfer—not native reserve sponsorship—and
@@ -360,7 +361,10 @@ export function RecoveryWorkspace() {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Request Recovery Quote</CardTitle>
-            <Badge variant={wallet.state.connected ? "eligible" : "neutral"}>
+            <Badge
+              variant={wallet.state.connected ? "eligible" : "neutral"}
+              className="font-mono text-[10px]"
+            >
               {wallet.state.connected && wallet.state.publicKey
                 ? `Wallet: ${truncateMiddle(wallet.state.publicKey, 5, 5)}`
                 : "Wallet Disconnected"}
@@ -379,21 +383,24 @@ export function RecoveryWorkspace() {
               onChange={(e) => setBalanceId(e.target.value)}
               placeholder="Claimable balance ID (hex)"
               aria-label="Claimable balance ID"
-              className="h-11 flex-1 rounded-xl border border-border-strong bg-[#0b0717]/80 px-3.5 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-purple-400/70 focus:ring-2 focus:ring-purple-500/25 focus:outline-none sm:text-sm"
+              autoComplete="off"
+              spellCheck={false}
+              className="h-12 flex-1 rounded-full border border-white/[0.12] bg-[#050509] px-5 font-mono text-xs text-white placeholder:font-sans placeholder:text-ink-muted focus:border-[#9b6df6]/70 focus:ring-2 focus:ring-[#9b6df6]/20 focus:outline-none sm:text-[13px]"
             />
-            <Button
+            <button
               type="submit"
-              size="lg"
-              className="h-11 shrink-0"
               disabled={busyAction !== null || !wallet.state.connected}
+              className="group inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-3 rounded-full border border-white/18 bg-[#08080c] pr-6 pl-2 text-[13.5px] font-medium text-white transition-all duration-200 hover:border-white/35 hover:bg-[#11111a] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              {busyAction === "quote" ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Wallet className="h-4 w-4" aria-hidden="true" />
-              )}
-              Request Quote
-            </Button>
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f3ece0] text-[#0b0a0e]">
+                {busyAction === "quote" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                )}
+              </span>
+              <span>Request Quote</span>
+            </button>
           </form>
         </CardContent>
       </Card>
@@ -444,7 +451,7 @@ export function RecoveryWorkspace() {
             </div>
 
             {attempt?.expectedTxHash ? (
-              <p className="rounded-xl border border-border bg-[#0b0717]/70 px-3.5 py-2.5 font-mono text-[11px] break-all text-ink-secondary">
+              <p className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 font-mono text-[11px] break-all text-ink-secondary">
                 Expected TX Hash (persisted before broadcast): {attempt.expectedTxHash}
               </p>
             ) : null}
@@ -464,54 +471,61 @@ export function RecoveryWorkspace() {
               </Badge>
             </div>
             <CardDescription>
-              Mechanism: <span className="font-mono">{quote.breakdown.fundingMechanism}</span>{" "}
+              Mechanism:{" "}
+              <span className="font-mono text-ink-secondary">
+                {quote.breakdown.fundingMechanism}
+              </span>{" "}
               (outright XLM transfer — not native reserve sponsorship)
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 rounded-xl border border-border bg-[#0b0717]/65 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+          <CardContent className="space-y-6">
+            <div className="grid gap-6 border-y border-white/[0.07] py-6 text-xs sm:grid-cols-2 lg:grid-cols-3">
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">Gross Claim</span>
-                <span className="font-mono font-semibold text-ink tabular-nums">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
+                  Gross Claim
+                </span>
+                <span className="mt-1.5 block font-mono text-lg font-medium text-white tabular-nums">
                   {stroopsToDecimal(quote.breakdown.grossClaimAmountStroops)} {quote.asset.code}
                 </span>
               </div>
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
                   Provider XLM Funding
                 </span>
-                <span className="font-mono font-semibold text-ink tabular-nums">
+                <span className="mt-1.5 block font-mono text-lg font-medium text-white tabular-nums">
                   {stroopsToDecimal(quote.breakdown.xlmFundingStroops)} XLM
                 </span>
               </div>
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
                   Provider Compensation
                 </span>
-                <span className="font-mono font-semibold text-ink tabular-nums">
+                <span className="mt-1.5 block font-mono text-lg font-medium text-white tabular-nums">
                   {stroopsToDecimal(quote.breakdown.providerCompensationStroops)} {quote.asset.code}
                 </span>
               </div>
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
                   Expected Net Recipient
                 </span>
-                <span className="font-mono font-bold text-status-eligible tabular-nums">
+                <span className="mt-1.5 block font-mono text-lg font-medium text-emerald-300 tabular-nums">
                   {stroopsToDecimal(quote.breakdown.expectedNetAssetAmountStroops)}{" "}
                   {quote.asset.code}
                 </span>
               </div>
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">Est. Network Fee</span>
-                <span className="font-mono font-semibold text-ink tabular-nums">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
+                  Est. Network Fee
+                </span>
+                <span className="mt-1.5 block font-mono text-lg font-medium text-white tabular-nums">
                   {stroopsToDecimal(quote.breakdown.estimatedNetworkFeeStroops)} XLM
                 </span>
               </div>
               <div>
-                <span className="block text-[11px] text-ink-muted uppercase">
+                <span className="block text-[10px] tracking-[0.18em] text-ink-muted uppercase">
                   Remaining Spendable XLM
                 </span>
-                <span className="font-mono font-semibold text-ink tabular-nums">
+                <span className="mt-1.5 block font-mono text-lg font-medium text-white tabular-nums">
                   {stroopsToDecimal(quote.breakdown.expectedRemainingSpendableXlmStroops)} XLM
                 </span>
               </div>
@@ -519,7 +533,11 @@ export function RecoveryWorkspace() {
 
             <div className="flex flex-wrap items-center gap-3">
               {!attempt ? (
-                <Button onClick={() => void acceptAndDraft()} disabled={busyAction !== null}>
+                <Button
+                  size="lg"
+                  onClick={() => void acceptAndDraft()}
+                  disabled={busyAction !== null}
+                >
                   {busyAction === "draft" ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
@@ -532,12 +550,12 @@ export function RecoveryWorkspace() {
               {attempt?.status === "DRAFTED" ? (
                 <div
                   data-testid="pre-sign-operations"
-                  className="w-full rounded-xl border border-purple-400/25 bg-[#120b24]/85 p-4 text-xs"
+                  className="w-full rounded-2xl border border-white/[0.1] bg-white/[0.02] p-5 text-xs"
                 >
-                  <p className="font-semibold text-white">
+                  <p className="text-[13px] font-medium text-white">
                     Review Canonical Operations Before Wallet Signing
                   </p>
-                  <ol className="mt-2 list-decimal space-y-1 pl-4 text-ink-secondary">
+                  <ol className="mt-3 list-decimal space-y-1.5 pl-4 font-light leading-5 text-ink-secondary">
                     <li>
                       Provider sends{" "}
                       <span className="font-mono text-ink">
@@ -565,7 +583,7 @@ export function RecoveryWorkspace() {
                       .
                     </li>
                   </ol>
-                  <p className="mt-2 text-[11px] text-ink-muted">
+                  <p className="mt-3 text-[11px] text-ink-muted">
                     Approve only this exact transaction in your wallet extension. No secret key is
                     ever requested.
                   </p>
@@ -592,6 +610,7 @@ export function RecoveryWorkspace() {
 
               {attempt?.status === "DRAFTED" ? (
                 <Button
+                  size="lg"
                   onClick={() => void signWithWalletAndProvider()}
                   disabled={busyAction !== null}
                 >
@@ -606,6 +625,7 @@ export function RecoveryWorkspace() {
 
               {attempt?.status === "PROVIDER_SIGNED" ? (
                 <Button
+                  size="lg"
                   onClick={() => void submitOrReconcile("submit")}
                   disabled={busyAction !== null}
                 >
@@ -621,6 +641,7 @@ export function RecoveryWorkspace() {
               {attempt?.status === "UNKNOWN" || attempt?.status === "SUBMITTED" ? (
                 <Button
                   variant="secondary"
+                  size="lg"
                   onClick={() => void submitOrReconcile("reconcile")}
                   disabled={busyAction !== null}
                 >

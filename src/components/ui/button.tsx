@@ -11,19 +11,19 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "claimlift-btn-gradient text-white border border-purple-400/30 focus-visible:ring-purple-400/50",
+    "bg-[#f5f4f8] text-[#050509] border border-transparent hover:bg-white focus-visible:ring-white/40",
   secondary:
-    "bg-[#17102a]/85 text-ink border border-border-strong hover:bg-[#21173b] hover:border-purple-400/40 focus-visible:ring-purple-400/40",
+    "bg-white/[0.03] text-ink border border-white/14 hover:bg-white/[0.07] hover:border-white/28 focus-visible:ring-white/30",
   ghost:
-    "bg-transparent text-ink-secondary border border-transparent hover:bg-surface-muted hover:text-ink focus-visible:ring-purple-400/40",
+    "bg-transparent text-ink-secondary border border-transparent hover:bg-white/[0.05] hover:text-ink focus-visible:ring-white/25",
   danger:
-    "bg-status-blocked-bg text-status-blocked border border-status-blocked-border hover:bg-rose-500/20 focus-visible:ring-rose-400/40",
+    "bg-status-blocked-bg text-status-blocked border border-status-blocked-border hover:bg-rose-500/18 focus-visible:ring-rose-400/40",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs gap-1.5 rounded-lg",
-  md: "h-9 px-4 text-sm gap-2 rounded-lg",
-  lg: "h-11 px-5 text-sm gap-2 rounded-xl",
+  sm: "h-8 px-3.5 text-xs gap-1.5 rounded-full",
+  md: "h-9 px-4 text-sm gap-2 rounded-full",
+  lg: "h-11 px-6 text-sm gap-2 rounded-full",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
