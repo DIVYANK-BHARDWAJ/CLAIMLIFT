@@ -219,19 +219,17 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
         });
       }
 
-      const affected = await tx.$executeRaw`
-        UPDATE "provider_inventories"
-        SET
-          "available_amount_stroops" = "available_amount_stroops" - ${input.amountStroops},
-          "reserved_amount_stroops" = "reserved_amount_stroops" + ${input.amountStroops},
-          "updated_at" = NOW()
-        WHERE "id" = ${input.inventoryId}
-          AND "network" = 'TESTNET'
-          AND "status" = 'ACTIVE'
-          AND "available_amount_stroops" >= ${input.amountStroops}
-      `;
-
-      if (affected !== 1) {
+      // Lock-free fast-fail check before creating reservation/audit rows.
+      const eligible = await tx.providerInventory.findFirst({
+        where: {
+          id: input.inventoryId,
+          network: "TESTNET",
+          status: "ACTIVE",
+          availableAmountStroops: { gte: input.amountStroops },
+        },
+        select: { id: true },
+      });
+      if (!eligible) {
         throw new CoreOrchestrationError(
           "INVENTORY_INSUFFICIENT",
           "Provider inventory is unavailable or insufficient for this quote.",
@@ -263,6 +261,28 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
           },
         },
       });
+
+      // Perform the single-row inventory update last inside the transaction so the
+      // exclusive row lock is held only until commit (preserving full atomicity).
+      const affected = await tx.$executeRaw`
+        UPDATE "provider_inventories"
+        SET
+          "available_amount_stroops" = "available_amount_stroops" - ${input.amountStroops},
+          "reserved_amount_stroops" = "reserved_amount_stroops" + ${input.amountStroops},
+          "updated_at" = NOW()
+        WHERE "id" = ${input.inventoryId}
+          AND "network" = 'TESTNET'
+          AND "status" = 'ACTIVE'
+          AND "available_amount_stroops" >= ${input.amountStroops}
+      `;
+
+      if (affected !== 1) {
+        throw new CoreOrchestrationError(
+          "INVENTORY_INSUFFICIENT",
+          "Provider inventory is unavailable or insufficient for this quote.",
+          { httpStatus: 409, retryable: true },
+        );
+      }
 
       return reservation;
     },

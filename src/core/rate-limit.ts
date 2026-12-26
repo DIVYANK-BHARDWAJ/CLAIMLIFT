@@ -108,6 +108,12 @@ export interface RateLimitStore {
     windowMs: number,
     now?: Date,
   ): Promise<RateLimitConsumeResult>;
+  consumeMany?(
+    bucketKeys: readonly string[],
+    limit: number,
+    windowMs: number,
+    now?: Date,
+  ): Promise<readonly RateLimitConsumeResult[]>;
   purgeExpired?(now?: Date): Promise<number>;
 }
 
@@ -162,7 +168,7 @@ export function extractClientIp(request: Request | NextRequest): string {
 }
 
 export class RateLimitExceededError extends CoreOrchestrationError {
-  public readonly retryAfterSeconds: number;
+  public override readonly retryAfterSeconds: number;
 
   constructor(retryAfterSeconds: number) {
     super("RATE_LIMITED", `Too many requests. Retry after ${retryAfterSeconds} seconds.`, {
@@ -211,6 +217,19 @@ export async function enforceRateLimit(
   }
 
   try {
+    if (store.consumeMany) {
+      const results = await store.consumeMany(
+        bucketKeys,
+        policy.limit,
+        policy.windowMs,
+        options.now,
+      );
+      const denied = results.find((r) => !r.allowed);
+      if (denied) {
+        throw new RateLimitExceededError(denied.retryAfterSeconds);
+      }
+      return;
+    }
     for (const key of bucketKeys) {
       const res = await store.consume(key, policy.limit, policy.windowMs, options.now);
       if (!res.allowed) {

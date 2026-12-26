@@ -17,7 +17,12 @@ export function mapOrchestrationError(error: unknown) {
   if (isCoreOrchestrationError(error)) {
     return NextResponse.json(
       { error: { code: error.code, message: error.message, retryable: error.retryable } },
-      { status: error.httpStatus },
+      {
+        status: error.httpStatus,
+        ...(error.retryAfterSeconds !== undefined
+          ? { headers: { "Retry-After": String(error.retryAfterSeconds) } }
+          : {}),
+      },
     );
   }
 

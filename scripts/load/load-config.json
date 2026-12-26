@@ -1,0 +1,15 @@
+{
+  "targetBaseUrl": "http://127.0.0.1:3010",
+  "safeTestnetTxHash": "ff3637c04167ad408c31ed9fa059456012eb8a0928327a761c81eccb73fc5dfb",
+  "safeTestnetAccount": "GAIKNTADMMSHV76RWY65M3D3WCB22IBWURMEZEUZTEIEVES4IPZJT6NR",
+  "profiles": {
+    "baseline": { "concurrency": 1, "durationSeconds": 300, "thinkTimeMs": 2000 },
+    "ramp": { "stages": [1, 25, 50, 75, 100], "stageSeconds": 60, "thinkTimeMs": 2500 },
+    "sustained": { "concurrency": 100, "durationSeconds": 600, "thinkTimeMs": 2500 },
+    "burst": { "baseConcurrency": 10, "burstConcurrency": 100, "burstSeconds": 30, "recoverySeconds": 20 }
+  },
+  "workerPressure": {
+    "jobCount": 100,
+    "workerCounts": [1, 2, 4]
+  }
+}

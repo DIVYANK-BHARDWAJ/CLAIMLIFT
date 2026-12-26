@@ -112,11 +112,13 @@ export {
 
 export {
   computeSessionCsrfToken,
+  checkHorizonReadinessCached,
   CSRF_COOKIE_NAME,
   CSRF_HEADER_NAME,
   getHealthStatus,
   requireCsrfProtection,
   requireOperationalCapability,
   requireTrustedOrigin,
+  resetReadinessHorizonCacheForTests,
   type OperationalCapability,
 } from "./security-middleware";
