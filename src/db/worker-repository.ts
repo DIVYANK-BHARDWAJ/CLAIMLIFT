@@ -35,14 +35,14 @@ export function createPostgresWorkerRepository(prisma: PrismaClient) {
           SET
             "status" = 'LOCKED',
             "locked_by" = ${workerId},
-            "locked_until" = ${lockedUntil},
+            "locked_until" = ${lockedUntil}::timestamptz,
             "updated_at" = NOW()
           WHERE "id" IN (
             SELECT "id"
             FROM "reconciliation_jobs"
             WHERE "status" IN ('PENDING', 'LOCKED')
-              AND "next_run_at" <= ${now}
-              AND ("locked_until" IS NULL OR "locked_until" <= ${now})
+              AND "next_run_at" <= ${now}::timestamptz
+              AND ("locked_until" IS NULL OR "locked_until" <= ${now}::timestamptz)
             ORDER BY "next_run_at" ASC
             LIMIT ${limit}
             FOR UPDATE SKIP LOCKED
@@ -129,7 +129,7 @@ export function createPostgresWorkerRepository(prisma: PrismaClient) {
               SELECT "id"
               FROM "quotes"
               WHERE "status" = 'ACTIVE'
-                AND "expires_at" <= ${now}
+                AND "expires_at" <= ${now}::timestamptz
               ORDER BY "expires_at" ASC
               LIMIT ${batchSize}
               FOR UPDATE SKIP LOCKED

@@ -152,13 +152,76 @@ export function requireOperationalCapability(capability: OperationalCapability):
   }
 }
 
+const DEFAULT_READY_HORIZON_CACHE_TTL_MS = 8_000;
+
+interface HorizonReadinessCacheEntry {
+  readonly ok: boolean;
+  readonly checkedAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+let horizonReadinessCache: HorizonReadinessCacheEntry | null = null;
+let inFlightHorizonReadiness: Promise<boolean> | null = null;
+
+export function resetReadinessHorizonCacheForTests(): void {
+  horizonReadinessCache = null;
+  inFlightHorizonReadiness = null;
+}
+
+export async function checkHorizonReadinessCached(options?: {
+  readonly ttlMs?: number | undefined;
+  readonly nowMs?: number | undefined;
+  readonly checkHorizon?: (() => Promise<boolean>) | undefined;
+}): Promise<{ readonly ok: boolean; readonly cached: boolean; readonly ageMs: number }> {
+  const ttlMs = options?.ttlMs ?? DEFAULT_READY_HORIZON_CACHE_TTL_MS;
+  const nowMs = options?.nowMs ?? Date.now();
+
+  if (horizonReadinessCache !== null && nowMs < horizonReadinessCache.expiresAtMs) {
+    return {
+      ok: horizonReadinessCache.ok,
+      cached: true,
+      ageMs: Math.max(0, nowMs - horizonReadinessCache.checkedAtMs),
+    };
+  }
+
+  if (!inFlightHorizonReadiness) {
+    inFlightHorizonReadiness = (async () => {
+      try {
+        if (options?.checkHorizon) {
+          return await options.checkHorizon();
+        }
+        const client = createTestnetHorizonClient({ timeoutMs: 2500 });
+        await client.fetchLatestLedger();
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+  }
+
+  try {
+    const ok = await inFlightHorizonReadiness;
+    const settledMs = options?.nowMs ?? Date.now();
+    horizonReadinessCache = {
+      ok,
+      checkedAtMs: settledMs,
+      expiresAtMs: settledMs + ttlMs,
+    };
+    return { ok, cached: false, ageMs: 0 };
+  } finally {
+    inFlightHorizonReadiness = null;
+  }
+}
+
 export async function getHealthStatus(options?: {
   readonly checkDependencies?: boolean | undefined;
   readonly checkDb?: (() => Promise<boolean>) | undefined;
   readonly checkHorizon?: (() => Promise<boolean>) | undefined;
+  readonly horizonCacheTtlMs?: number | undefined;
+  readonly nowMs?: number | undefined;
 }) {
   const switches = getKillSwitchConfig();
-  const timestamp = new Date().toISOString();
+  const timestamp = new Date(options?.nowMs ?? Date.now()).toISOString();
 
   const capabilities = {
     quotesEnabled: !switches.settlementDisabled && !switches.quotesDisabled,
@@ -194,23 +257,23 @@ export async function getHealthStatus(options?: {
     databaseOk = false;
   }
 
-  let horizonOk = false;
-  try {
-    if (options.checkHorizon) {
-      horizonOk = await options.checkHorizon();
-    } else {
-      const client = createTestnetHorizonClient({ timeoutMs: 2500 });
-      await client.fetchLatestLedger();
-      horizonOk = true;
-    }
-  } catch {
-    horizonOk = false;
-  }
+  const effectiveTtlMs =
+    options.horizonCacheTtlMs !== undefined
+      ? options.horizonCacheTtlMs
+      : options.checkHorizon
+        ? 0
+        : undefined;
+
+  const horizonCheck = await checkHorizonReadinessCached({
+    ttlMs: effectiveTtlMs,
+    nowMs: options.nowMs,
+    checkHorizon: options.checkHorizon,
+  });
 
   // Ensure unused repo import check
   void createPostgresRepositories;
 
-  const ready = databaseOk && horizonOk;
+  const ready = databaseOk && horizonCheck.ok;
   return {
     status: ready ? ("ready" as const) : ("unavailable" as const),
     ready,
@@ -218,7 +281,11 @@ export async function getHealthStatus(options?: {
     timestamp,
     dependencies: {
       database: databaseOk ? ("ok" as const) : ("unavailable" as const),
-      horizon: horizonOk ? ("ok" as const) : ("unavailable" as const),
+      horizon: horizonCheck.ok ? ("ok" as const) : ("unavailable" as const),
+    },
+    horizonCache: {
+      cached: horizonCheck.cached,
+      ageMs: horizonCheck.ageMs,
     },
     worker: {
       enabled: !switches.reconciliationDisabled,

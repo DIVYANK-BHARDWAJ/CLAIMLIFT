@@ -15,42 +15,49 @@ export function createPostgresRateLimitStore(prisma: PrismaClient): RateLimitSto
       windowMs: number,
       now: Date = new Date(),
     ): Promise<RateLimitConsumeResult> {
+      const results = await this.consumeMany!([bucketKey], limit, windowMs, now);
+      const row = results[0];
+      if (!row) {
+        throw new Error("Rate limit bucket upsert returned no row.");
+      }
+      return row;
+    },
+
+    async consumeMany(
+      bucketKeys: readonly string[],
+      limit: number,
+      windowMs: number,
+      now: Date = new Date(),
+    ): Promise<readonly RateLimitConsumeResult[]> {
+      if (bucketKeys.length === 0) return [];
       const nextResetAt = new Date(now.getTime() + windowMs);
+      const keys = [...bucketKeys];
       try {
-        const rows = await prisma.$queryRaw<{ count: number; resetAt: Date }[]>`
+        const rows = await prisma.$queryRaw<{ bucketKey: string; count: number; resetAt: Date }[]>`
           INSERT INTO "rate_limit_buckets" ("bucket_key", "count", "reset_at", "updated_at")
-          VALUES (${bucketKey}, 1, ${nextResetAt}, ${now})
+          SELECT k, 1, ${nextResetAt}::timestamptz, ${now}::timestamptz
+          FROM UNNEST(${keys}::text[]) AS k
           ON CONFLICT ("bucket_key") DO UPDATE
           SET
             "count" = CASE
-              WHEN "rate_limit_buckets"."reset_at" <= ${now} THEN 1
+              WHEN "rate_limit_buckets"."reset_at" <= ${now}::timestamptz THEN 1
               ELSE "rate_limit_buckets"."count" + 1
             END,
             "reset_at" = CASE
-              WHEN "rate_limit_buckets"."reset_at" <= ${now} THEN ${nextResetAt}
+              WHEN "rate_limit_buckets"."reset_at" <= ${now}::timestamptz THEN ${nextResetAt}::timestamptz
               ELSE "rate_limit_buckets"."reset_at"
             END,
-            "updated_at" = ${now}
-          RETURNING "count", "reset_at" AS "resetAt"
+            "updated_at" = ${now}::timestamptz
+          RETURNING "bucket_key" AS "bucketKey", "count", "reset_at" AS "resetAt"
         `;
 
-        const row = rows[0];
-        if (!row) {
-          throw new Error("Rate limit bucket upsert returned no row.");
-        }
-
-        const retryAfterSeconds = Math.max(
-          1,
-          Math.ceil((row.resetAt.getTime() - now.getTime()) / 1000),
-        );
-
-        return {
+        return rows.map((row) => ({
           allowed: row.count <= limit,
           count: row.count,
           limit,
           resetAt: row.resetAt,
-          retryAfterSeconds,
-        };
+          retryAfterSeconds: Math.max(1, Math.ceil((row.resetAt.getTime() - now.getTime()) / 1000)),
+        }));
       } catch (error) {
         throw mapDatabaseError(error, "Rate limiter backend unavailable.");
       }

@@ -832,6 +832,7 @@ export function createPostgresRepositories(prisma: PrismaClient) {
             attemptId,
             expectedTxHash,
             status: "PENDING",
+            nextRunAt: new Date(),
           },
           update: {
             expectedTxHash,

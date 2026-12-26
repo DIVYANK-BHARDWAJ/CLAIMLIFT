@@ -4,6 +4,7 @@ import {
   createPostgresProviderInventoryService,
   createPostgresRepositories,
   getPrismaClient,
+  mapDatabaseError,
 } from "@/db";
 import { createTestnetHorizonClient } from "@/stellar";
 import { CoreOrchestrationError } from "./errors";
@@ -44,59 +45,66 @@ export function getRecoveryOrchestrator(): RecoveryOrchestrator {
       persistenceMode: "POSTGRESQL",
       acceptQuoteAndCreateAttemptTx: repos.acceptQuoteAndCreateAttemptTx,
       createQuoteWithReservationTx: async (quote) => {
-        await prisma.$transaction(async (tx) => {
-          const inventory = await tx.providerInventory.findFirst({
-            where: {
-              providerId: quote.providerId,
-              network: "TESTNET",
-              assetCode: "XLM",
-              status: "ACTIVE",
-            },
-          });
-          if (!inventory) {
-            throw new CoreOrchestrationError(
-              "PROVIDER_UNAVAILABLE",
-              "Active provider XLM inventory not found.",
-              { httpStatus: 503, retryable: true },
-            );
-          }
+        try {
+          await prisma.$transaction(async (tx) => {
+            const inventory = await tx.providerInventory.findFirst({
+              where: {
+                providerId: quote.providerId,
+                network: "TESTNET",
+                assetCode: "XLM",
+                status: "ACTIVE",
+              },
+            });
+            if (!inventory) {
+              throw new CoreOrchestrationError(
+                "PROVIDER_UNAVAILABLE",
+                "Active provider XLM inventory not found.",
+                { httpStatus: 503, retryable: true },
+              );
+            }
 
-          await tx.quote.create({
-            data: {
-              id: quote.quoteId,
-              sessionId: quote.sessionId,
-              recipientPublicKey: quote.recipientPublicKey,
-              balanceId: quote.balanceId,
-              assetCode: quote.asset.code,
-              assetIssuer: quote.asset.issuer,
-              providerId: quote.providerId,
-              providerPublicKey: quote.providerPublicKey,
-              policyVersion: quote.policyVersion,
-              network: quote.network,
-              fundingMechanism: quote.breakdown.fundingMechanism,
-              grossClaimAmountStroops: BigInt(quote.breakdown.grossClaimAmountStroops),
-              xlmFundingStroops: BigInt(quote.breakdown.xlmFundingStroops),
-              providerCompensationStroops: BigInt(quote.breakdown.providerCompensationStroops),
-              platformFeeStroops: BigInt(quote.breakdown.platformFeeStroops),
-              estimatedNetworkFeeStroops: BigInt(quote.breakdown.estimatedNetworkFeeStroops),
-              trustlineReserveDeltaStroops: BigInt(quote.breakdown.trustlineReserveDeltaStroops),
-              expectedNetAssetAmountStroops: BigInt(quote.breakdown.expectedNetAssetAmountStroops),
-              expectedRemainingSpendableXlmStroops: BigInt(
-                quote.breakdown.expectedRemainingSpendableXlmStroops,
-              ),
-              status: quote.status,
-              createdAt: new Date(quote.createdAt),
+            await tx.quote.create({
+              data: {
+                id: quote.quoteId,
+                sessionId: quote.sessionId,
+                recipientPublicKey: quote.recipientPublicKey,
+                balanceId: quote.balanceId,
+                assetCode: quote.asset.code,
+                assetIssuer: quote.asset.issuer,
+                providerId: quote.providerId,
+                providerPublicKey: quote.providerPublicKey,
+                policyVersion: quote.policyVersion,
+                network: quote.network,
+                fundingMechanism: quote.breakdown.fundingMechanism,
+                grossClaimAmountStroops: BigInt(quote.breakdown.grossClaimAmountStroops),
+                xlmFundingStroops: BigInt(quote.breakdown.xlmFundingStroops),
+                providerCompensationStroops: BigInt(quote.breakdown.providerCompensationStroops),
+                platformFeeStroops: BigInt(quote.breakdown.platformFeeStroops),
+                estimatedNetworkFeeStroops: BigInt(quote.breakdown.estimatedNetworkFeeStroops),
+                trustlineReserveDeltaStroops: BigInt(quote.breakdown.trustlineReserveDeltaStroops),
+                expectedNetAssetAmountStroops: BigInt(quote.breakdown.expectedNetAssetAmountStroops),
+                expectedRemainingSpendableXlmStroops: BigInt(
+                  quote.breakdown.expectedRemainingSpendableXlmStroops,
+                ),
+                status: quote.status,
+                createdAt: new Date(quote.createdAt),
+                expiresAt: new Date(quote.expiresAt),
+              },
+            });
+
+            await inventoryService.reserveForQuote(tx, {
+              inventoryId: inventory.id,
+              quoteId: quote.quoteId,
+              amountStroops: BigInt(quote.breakdown.xlmFundingStroops),
               expiresAt: new Date(quote.expiresAt),
-            },
+            });
           });
-
-          await inventoryService.reserveForQuote(tx, {
-            inventoryId: inventory.id,
-            quoteId: quote.quoteId,
-            amountStroops: BigInt(quote.breakdown.xlmFundingStroops),
-            expiresAt: new Date(quote.expiresAt),
-          });
-        });
+        } catch (error) {
+          throw mapDatabaseError(
+            error,
+            "Failed to reserve provider inventory and persist recovery quote.",
+          );
+        }
       },
       onReservationReleased: (quoteId, reason) =>
         inventoryService.releaseReservationByQuoteId(quoteId, reason),

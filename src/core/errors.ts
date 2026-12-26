@@ -14,6 +14,10 @@ export type CoreErrorCode =
   | "RECONCILIATION_REQUIRED"
   | "SETTLEMENT_MISMATCH"
   | "PERSISTENCE_ERROR"
+  | "DATABASE_TIMEOUT"
+  | "DATABASE_POOL_EXHAUSTED"
+  | "DATABASE_LOCK_TIMEOUT"
+  | "DATABASE_UNAVAILABLE"
   | "INVALID_REQUEST"
   | "AUTH_REQUIRED"
   | "INVALID_AUTH_CHALLENGE"
@@ -56,6 +60,7 @@ export class CoreOrchestrationError extends Error {
   public readonly code: CoreErrorCode;
   public readonly httpStatus: number;
   public readonly retryable: boolean;
+  public readonly retryAfterSeconds: number | undefined;
 
   constructor(
     code: CoreErrorCode,
@@ -63,6 +68,7 @@ export class CoreOrchestrationError extends Error {
     options?: {
       readonly httpStatus?: number | undefined;
       readonly retryable?: boolean | undefined;
+      readonly retryAfterSeconds?: number | undefined;
       readonly cause?: unknown;
     },
   ) {
@@ -71,6 +77,7 @@ export class CoreOrchestrationError extends Error {
     this.code = code;
     this.httpStatus = options?.httpStatus ?? 400;
     this.retryable = options?.retryable ?? false;
+    this.retryAfterSeconds = options?.retryAfterSeconds;
   }
 }
 
