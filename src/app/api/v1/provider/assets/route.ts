@@ -16,6 +16,26 @@ export const dynamic = "force-dynamic";
 
 const MAX_SUPPORTED_ASSETS_PER_PROVIDER = 20;
 
+function parsePositiveStroops(raw: unknown, fallback: string, fieldName: string): bigint {
+  const str = typeof raw === "string" ? raw.trim() : fallback;
+  if (!/^\d+$/.test(str)) {
+    throw new CoreOrchestrationError(
+      "INVALID_REQUEST",
+      `Field '${fieldName}' must be a positive integer stroops string.`,
+      { httpStatus: 400 },
+    );
+  }
+  const value = BigInt(str);
+  if (value <= 0n) {
+    throw new CoreOrchestrationError(
+      "INVALID_REQUEST",
+      `Field '${fieldName}' must be greater than zero stroops.`,
+      { httpStatus: 400 },
+    );
+  }
+  return value;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const session = await requireProviderAuth(request);
@@ -114,7 +134,7 @@ export async function POST(request: NextRequest) {
     });
     if (enabled && currentCount >= MAX_SUPPORTED_ASSETS_PER_PROVIDER) {
       throw new CoreOrchestrationError(
-        "RISK_POLICY_REJECTED" as never,
+        "INVALID_REQUEST",
         `Provider cannot exceed ${MAX_SUPPORTED_ASSETS_PER_PROVIDER} enabled assets.`,
         { httpStatus: 409 },
       );
@@ -142,9 +162,13 @@ export async function POST(request: NextRequest) {
       const signer = createEnvTestnetProviderSigner();
       const signerPub = await signer.getPublicKey();
       if (signerPub !== provider.publicKey) {
-        throw new CoreOrchestrationError("FORBIDDEN", "Configured signer does not match provider.", {
-          httpStatus: 403,
-        });
+        throw new CoreOrchestrationError(
+          "FORBIDDEN",
+          "Configured signer does not match provider.",
+          {
+            httpStatus: 403,
+          },
+        );
       }
 
       const { Account } = await import("@stellar/stellar-sdk");
@@ -182,6 +206,27 @@ export async function POST(request: NextRequest) {
         ? "UNAUTHORIZED"
         : "VERIFIED";
     const trustlineAuthorized = Boolean(trustline && trustline.is_authorized !== false);
+
+    const minCompensationStroops = parsePositiveStroops(
+      body["minCompensationStroops"],
+      "1100000",
+      "minCompensationStroops",
+    );
+    const maxExposureStroops = parsePositiveStroops(
+      body["maxExposureStroops"],
+      "500000000",
+      "maxExposureStroops",
+    );
+    const maxSingleFundingStroops = parsePositiveStroops(
+      body["maxSingleFundingStroops"],
+      "10000000",
+      "maxSingleFundingStroops",
+    );
+    const dailyFundingCapStroops = parsePositiveStroops(
+      body["dailyFundingCapStroops"],
+      "500000000",
+      "dailyFundingCapStroops",
+    );
 
     const now = new Date();
     const assetId = `TESTNET:${assetCode}:${assetIssuer}`;
@@ -222,26 +267,10 @@ export async function POST(request: NextRequest) {
           providerId: provider.id,
           assetId,
           compensationMode: "FIXED_STROOPS",
-          minCompensationStroops: BigInt(
-            typeof body["minCompensationStroops"] === "string"
-              ? body["minCompensationStroops"]
-              : "1100000",
-          ),
-          maxExposureStroops: BigInt(
-            typeof body["maxExposureStroops"] === "string"
-              ? body["maxExposureStroops"]
-              : "500000000",
-          ),
-          maxSingleFundingStroops: BigInt(
-            typeof body["maxSingleFundingStroops"] === "string"
-              ? body["maxSingleFundingStroops"]
-              : "10000000",
-          ),
-          dailyFundingCapStroops: BigInt(
-            typeof body["dailyFundingCapStroops"] === "string"
-              ? body["dailyFundingCapStroops"]
-              : "500000000",
-          ),
+          minCompensationStroops,
+          maxExposureStroops,
+          maxSingleFundingStroops,
+          dailyFundingCapStroops,
           trustlineStatus,
           trustlineAuthorized,
           enabled: enabled && trustlineStatus === "VERIFIED",

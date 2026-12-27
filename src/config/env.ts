@@ -132,8 +132,7 @@ export function getServerDatabaseConfig(): ServerDatabaseConfig {
 
   const rawPgBouncer = process.env["DATABASE_PGBOUNCER"]?.trim().toLowerCase();
   const pgbouncer =
-    rawPgBouncer === "true" ||
-    (rawPgBouncer !== "false" && parsed.hostname.includes("-pooler."));
+    rawPgBouncer === "true" || (rawPgBouncer !== "false" && parsed.hostname.includes("-pooler."));
 
   return {
     databaseUrl: parsed.toString(),
@@ -169,6 +168,37 @@ export function getLedgerFreshnessConfig(): { readonly maxLedgerAgeSeconds: numb
 }
 
 export const DEFAULT_SUBMISSION_TIMEOUT_MS = 15_000;
+export const DEFAULT_HORIZON_READINESS_TIMEOUT_MS = 4_000;
+
+export function getHorizonReadinessTimeoutMs(): number {
+  const raw = process.env["CLAIMLIFT_HORIZON_READINESS_TIMEOUT_MS"];
+  if (!raw || raw.trim().length === 0) {
+    return DEFAULT_HORIZON_READINESS_TIMEOUT_MS;
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < 1000 || parsed > 15_000) {
+    throw new Error(
+      "CLAIMLIFT_HORIZON_READINESS_TIMEOUT_MS must be an integer between 1000 and 15000.",
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Number of trusted reverse proxies appending to X-Forwarded-For.
+ * Defaults to 0 (do NOT trust client-supplied forwarding headers).
+ */
+export function getTrustedProxyHops(): number {
+  const raw = process.env["CLAIMLIFT_TRUSTED_PROXY_HOPS"];
+  if (!raw || raw.trim().length === 0) {
+    return 0;
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 10) {
+    return 0;
+  }
+  return parsed;
+}
 
 export function getSubmissionTimeoutConfig(): { readonly submissionTimeoutMs: number } {
   const raw = process.env["CLAIMLIFT_SUBMISSION_TIMEOUT_MS"];
@@ -230,9 +260,18 @@ export function getAllowedOriginsConfig(): readonly string[] {
 }
 
 export function getCsrfSecret(): string {
-  const raw = process.env["CLAIMLIFT_CSRF_SECRET"];
-  if (raw && raw.trim().length >= 16) {
-    return raw.trim();
+  const raw = process.env["CLAIMLIFT_CSRF_SECRET"]?.trim();
+  const isProd = process.env["NODE_ENV"] === "production";
+
+  if (isProd) {
+    if (!raw || raw.length < 32) {
+      throw new Error("CLAIMLIFT_CSRF_SECRET must be set to at least 32 characters in production.");
+    }
+    return raw;
+  }
+
+  if (raw && raw.length >= 16) {
+    return raw;
   }
   return "claimlift-dev-csrf-secret-testnet-only";
 }
