@@ -1,4 +1,5 @@
-import { createTestnetHorizonClient } from "@/stellar";
+import { checkHorizonReadinessCached } from "@/core";
+import { isLiveProviderConnected } from "@/core/provider-inspection";
 
 export type ServiceHealthState = "ONLINE" | "READY" | "NOT_CONFIGURED" | "UNAVAILABLE" | "UNKNOWN";
 
@@ -10,22 +11,25 @@ export interface SystemServiceStatus {
   readonly detail: string;
 }
 
+const HOME_HORIZON_CACHE_TTL_MS = 30_000;
+
 /**
- * Checks live runtime health of CLAIMLIFT services without modifying API contracts.
+ * Checks live runtime health of CLAIMLIFT services without blocking SSR on
+ * every navigation (reuses cached Horizon readiness probe + DB provider check).
  * Never hardcodes external services as online.
  */
 export async function getLiveSystemStatus(): Promise<readonly SystemServiceStatus[]> {
-  let horizonOnline = false;
-  let horizonDetail = "Unable to reach Stellar Testnet Horizon.";
+  const [horizonStatus, providerConnected] = await Promise.all([
+    checkHorizonReadinessCached({ ttlMs: HOME_HORIZON_CACHE_TTL_MS }),
+    isLiveProviderConnected().catch(() => false),
+  ]);
 
-  try {
-    const client = createTestnetHorizonClient({ timeoutMs: 2500 });
-    const latest = await client.fetchLatestLedger();
-    horizonOnline = true;
-    horizonDetail = `Ledger #${latest.sequence}`;
-  } catch {
-    horizonOnline = false;
-  }
+  const horizonOnline = horizonStatus.ok;
+  const horizonDetail = horizonOnline
+    ? horizonStatus.cached
+      ? `Reachable (cached ${Math.round(horizonStatus.ageMs / 1000)}s ago)`
+      : "Reachable on Stellar Testnet"
+    : "Unable to reach Stellar Testnet Horizon.";
 
   const providerKeyConfigured = Boolean(process.env["PROVIDER_SIGNER_SECRET_KEY"]?.trim());
 
@@ -47,11 +51,17 @@ export async function getLiveSystemStatus(): Promise<readonly SystemServiceStatu
     {
       id: "provider",
       label: "Provider Availability",
-      state: providerKeyConfigured ? "UNKNOWN" : "NOT_CONFIGURED",
-      badgeLabel: providerKeyConfigured ? "Signer Set" : "Not Configured",
-      detail: providerKeyConfigured
-        ? "Signer configured; live provider inventory catalog not yet attached."
-        : "No live provider signer or inventory catalog configured.",
+      state: providerConnected ? "ONLINE" : providerKeyConfigured ? "UNKNOWN" : "NOT_CONFIGURED",
+      badgeLabel: providerConnected
+        ? "Active"
+        : providerKeyConfigured
+          ? "Pending Inventory"
+          : "Not Configured",
+      detail: providerConnected
+        ? "Active Testnet provider and XLM inventory verified in PostgreSQL."
+        : providerKeyConfigured
+          ? "Signer configured; active Testnet provider inventory not yet seeded."
+          : "No live provider signer or inventory catalog configured.",
     },
     {
       id: "verifier",
@@ -59,7 +69,7 @@ export async function getLiveSystemStatus(): Promise<readonly SystemServiceStatu
       state: horizonOnline ? "READY" : "UNKNOWN",
       badgeLabel: horizonOnline ? "Ready" : "Unknown",
       detail: horizonOnline
-        ? "Direct Horizon Testnet envelope decoding available."
+        ? "Direct Horizon Testnet envelope & dual-signature verification available."
         : "Depends on Stellar Testnet Horizon reachability.",
     },
   ];

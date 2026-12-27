@@ -66,13 +66,62 @@ export function mapOrchestrationError(error: unknown) {
   );
 }
 
+const MAX_JSON_BODY_BYTES = 64 * 1024; // 64 KiB cap (ample for Stellar XDR envelopes)
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export async function parseStrictJsonObject(
   request: Request,
   allowedKeys: readonly string[],
 ): Promise<Record<string, unknown> | NextResponse> {
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > MAX_JSON_BODY_BYTES) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message: `Request body exceeds maximum allowed size (${MAX_JSON_BODY_BYTES} bytes).`,
+            retryable: false,
+          },
+        },
+        { status: 413 },
+      );
+    }
+  }
+
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return NextResponse.json(
+      {
+        error: {
+          code: "INVALID_JSON",
+          message: "Unable to read request body.",
+          retryable: false,
+        },
+      },
+      { status: 400 },
+    );
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > MAX_JSON_BODY_BYTES) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "PAYLOAD_TOO_LARGE",
+          message: `Request body exceeds maximum allowed size (${MAX_JSON_BODY_BYTES} bytes).`,
+          retryable: false,
+        },
+      },
+      { status: 413 },
+    );
+  }
+
   let raw: unknown;
   try {
-    raw = await request.json();
+    raw = JSON.parse(rawText);
   } catch {
     return NextResponse.json(
       {
@@ -101,13 +150,32 @@ export async function parseStrictJsonObject(
 
   const record = raw as Record<string, unknown>;
   const allowed = new Set(allowedKeys);
-  const unknownKeys = Object.keys(record).filter((k) => !allowed.has(k));
-  if (unknownKeys.length > 0) {
+  const keys = Object.keys(record);
+  const forbidden = keys.filter((k) => FORBIDDEN_OBJECT_KEYS.has(k));
+  if (forbidden.length > 0) {
     return NextResponse.json(
       {
         error: {
           code: "UNKNOWN_FIELD",
-          message: `Unexpected request field(s): ${unknownKeys.join(", ")}.`,
+          message: "Forbidden object key in request body.",
+          retryable: false,
+        },
+      },
+      { status: 400 },
+    );
+  }
+
+  const unknownKeys = keys.filter((k) => !allowed.has(k));
+  if (unknownKeys.length > 0) {
+    const safeSample = unknownKeys
+      .slice(0, 5)
+      .map((k) => k.slice(0, 32))
+      .join(", ");
+    return NextResponse.json(
+      {
+        error: {
+          code: "UNKNOWN_FIELD",
+          message: `Unexpected request field(s): ${safeSample}.`,
           retryable: false,
         },
       },

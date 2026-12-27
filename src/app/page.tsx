@@ -69,7 +69,10 @@ export default async function HomePage() {
       />
 
       {/* Understated Below-the-Fold Live Runtime Section */}
-      <section className="mx-auto max-w-[1440px] px-5 py-20 sm:px-8 lg:px-12">
+      <section
+        id="runtime-overview"
+        className="mx-auto max-w-[1440px] scroll-mt-20 px-5 py-16 sm:px-8 sm:py-20 lg:px-12"
+      >
         <div className="grid gap-14 lg:grid-cols-12">
           {/* Left: Recent Attempts */}
           <div className="lg:col-span-7">

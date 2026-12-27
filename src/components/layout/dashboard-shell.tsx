@@ -104,7 +104,7 @@ export function DashboardShell({ children }: DashboardShellProps) {
               : "sticky top-0 border-b border-white/[0.06] bg-[#050509]/85 backdrop-blur-md",
           )}
         >
-          <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-6 sm:px-10 lg:px-14">
+          <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-10 lg:px-14">
             {/* Left: 4-point star + ClaimLift + v2.0 */}
             <div className="flex min-w-0 items-center gap-3.5">
               <Link href="/" className="group flex items-center gap-2.5">
