@@ -18,22 +18,134 @@ import {
   requireRecipientAuth,
   requireTrustedOrigin,
 } from "@/core";
+import {
+  DEMO_GRANT_ACTIVE_STATUSES,
+  executeGuardedDemoClaimWithInput,
+  type DemoClaimReservationPort,
+} from "@/core/demo-claim-guard";
 import { getPrismaClient } from "@/db";
 import { TESTNET_HORIZON_URL, TESTNET_PASSPHRASE } from "@/stellar";
 import { mapOrchestrationError } from "../../error-response";
 
 export const dynamic = "force-dynamic";
 
-const MAX_GRANTS_PER_WALLET_24H = 2;
-const MAX_GRANTS_PER_IP_24H = 5;
-const MAX_GLOBAL_GRANTS_24H = 50;
 const DEMO_AMOUNT_DECIMAL = "100.0000000";
 const DEMO_AMOUNT_STROOPS = 1_000_000_000n;
+const DEMO_LOCK_KEY = "claimlift:demo_claim_global";
+
+function createPrismaDemoReservationStore(): DemoClaimReservationPort {
+  const prisma = getPrismaClient();
+
+  return {
+    async reserveSlot(input) {
+      return prisma.$transaction(async (tx) => {
+        // Serialize concurrent demo-claim reservations globally across serverless instances.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${DEMO_LOCK_KEY}))`;
+
+        const activeStatuses = [...DEMO_GRANT_ACTIVE_STATUSES];
+        const [walletCount, ipCount, globalCount] = await Promise.all([
+          tx.demoClaimGrant.count({
+            where: {
+              recipientPublicKey: input.recipientPublicKey,
+              createdAt: { gte: input.since },
+              status: { in: activeStatuses },
+            },
+          }),
+          tx.demoClaimGrant.count({
+            where: {
+              ipHash: input.ipHash,
+              createdAt: { gte: input.since },
+              status: { in: activeStatuses },
+            },
+          }),
+          tx.demoClaimGrant.count({
+            where: {
+              createdAt: { gte: input.since },
+              status: { in: activeStatuses },
+            },
+          }),
+        ]);
+
+        if (walletCount >= input.limits.perWallet) {
+          throw new CoreOrchestrationError(
+            "RATE_LIMITED",
+            "Demo claim limit reached for this wallet in the last 24 hours.",
+            { httpStatus: 429, retryAfterSeconds: 3600 },
+          );
+        }
+        if (ipCount >= input.limits.perIp || globalCount >= input.limits.global) {
+          throw new CoreOrchestrationError(
+            "RATE_LIMITED",
+            "Daily Testnet demonstration budget reached. Please try again later.",
+            { httpStatus: 429, retryAfterSeconds: 3600 },
+          );
+        }
+
+        const reserved = await tx.demoClaimGrant.create({
+          data: {
+            id: input.reservationId,
+            recipientPublicKey: input.recipientPublicKey,
+            ipHash: input.ipHash,
+            network: "TESTNET",
+            assetCode: input.assetCode,
+            assetIssuer: input.assetIssuer,
+            balanceId: `pending_${input.reservationId}`,
+            txHash: `pending_${input.reservationId}`,
+            amountStroops: input.amountStroops,
+            status: "RESERVED",
+          },
+          select: { id: true },
+        });
+
+        return reserved;
+      });
+    },
+
+    async recordExpectedTxHash(reservationId, txHash) {
+      await prisma.demoClaimGrant.update({
+        where: { id: reservationId },
+        data: { txHash },
+      });
+    },
+
+    async markCreated(reservationId, balanceId, txHash) {
+      await prisma.$transaction([
+        prisma.demoClaimGrant.update({
+          where: { id: reservationId },
+          data: { balanceId, txHash, status: "CREATED" },
+        }),
+        prisma.auditLog.create({
+          data: {
+            actorType: "SYSTEM",
+            action: "DEMO_CLAIM_CREATED",
+            resourceType: "DEMO_CLAIM_GRANT",
+            resourceId: balanceId,
+            safeMetadata: { reservationId, txHash },
+          },
+        }),
+      ]);
+    },
+
+    async markFailed(reservationId) {
+      await prisma.demoClaimGrant.update({
+        where: { id: reservationId },
+        data: { status: "FAILED" },
+      });
+    },
+
+    async markUnknown(reservationId, txHash) {
+      await prisma.demoClaimGrant.update({
+        where: { id: reservationId },
+        data: { status: "UNKNOWN", ...(txHash ? { txHash } : {}) },
+      });
+    },
+  };
+}
 
 /**
- * Optional, abuse-prevented Guided Testnet Judge Demo endpoint.
- * Reuses a single operator-configured Testnet demonstration asset (DEMO_ISSUER_SECRET_KEY +
- * DEMO_ASSET_CODE) to create an actual on-chain claimable balance for an authenticated judge wallet.
+ * Optional, concurrency-safe Guided Testnet Judge Demo endpoint.
+ * Uses PostgreSQL advisory locking (`pg_advisory_xact_lock`) + two-phase RESERVED
+ * slot tracking so concurrent requests cannot bypass 24h quotas or mint twice.
  * Never exposes private keys or acts as an unrestricted XLM faucet.
  */
 export async function POST(request: NextRequest) {
@@ -51,7 +163,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (process.env["DEMO_CLAIM_ENABLED"] === "false") {
+    if (process.env["DEMO_CLAIM_ENABLED"]?.trim().toLowerCase() !== "true") {
       throw new CoreOrchestrationError(
         "QUOTES_DISABLED",
         "The optional Testnet demonstration faucet is currently disabled by operator policy.",
@@ -70,103 +182,98 @@ export async function POST(request: NextRequest) {
     }
 
     const issuerKp = Keypair.fromSecret(demoIssuerSecret);
-    const prisma = getPrismaClient();
-    const since = new Date(Date.now() - 86_400_000);
-    const ipHash = createHash("sha256")
-      .update(extractClientIp(request))
-      .digest("hex")
-      .slice(0, 24);
+    const ipHash = createHash("sha256").update(extractClientIp(request)).digest("hex").slice(0, 24);
+    const store = createPrismaDemoReservationStore();
 
-    const [walletCount, ipCount, globalCount] = await Promise.all([
-      prisma.demoClaimGrant.count({
-        where: { recipientPublicKey: session.publicKey, createdAt: { gte: since } },
-      }),
-      prisma.demoClaimGrant.count({
-        where: { ipHash, createdAt: { gte: since } },
-      }),
-      prisma.demoClaimGrant.count({
-        where: { createdAt: { gte: since } },
-      }),
-    ]);
+    const result = await executeGuardedDemoClaimWithInput(
+      {
+        store,
+        prepareTransaction: async () => {
+          const server = new Horizon.Server(TESTNET_HORIZON_URL);
+          const issuerAccount = await server.loadAccount(issuerKp.publicKey());
+          const asset = new Asset(demoAssetCode, issuerKp.publicKey());
 
-    if (walletCount >= MAX_GRANTS_PER_WALLET_24H) {
-      throw new CoreOrchestrationError(
-        "RATE_LIMITED",
-        "Demo claim limit reached for this wallet in the last 24 hours.",
-        { httpStatus: 429, retryAfterSeconds: 3600 },
-      );
-    }
-    if (ipCount >= MAX_GRANTS_PER_IP_24H || globalCount >= MAX_GLOBAL_GRANTS_24H) {
-      throw new CoreOrchestrationError(
-        "RATE_LIMITED",
-        "Daily Testnet demonstration budget reached. Please try again later.",
-        { httpStatus: 429, retryAfterSeconds: 3600 },
-      );
-    }
+          const tx = new TransactionBuilder(
+            new Account(issuerAccount.accountId(), issuerAccount.sequence),
+            {
+              fee: String(BASE_FEE),
+              networkPassphrase: TESTNET_PASSPHRASE,
+            },
+          )
+            .addOperation(
+              Operation.createClaimableBalance({
+                asset,
+                amount: DEMO_AMOUNT_DECIMAL,
+                claimants: [new Claimant(session.publicKey, Claimant.predicateUnconditional())],
+              }),
+            )
+            .setTimeout(60)
+            .build();
+          tx.sign(issuerKp);
+          const expectedTxHash = Buffer.from(tx.hash()).toString("hex");
 
-    const server = new Horizon.Server(TESTNET_HORIZON_URL);
-    const issuerAccount = await server.loadAccount(issuerKp.publicKey());
-    const asset = new Asset(demoAssetCode, issuerKp.publicKey());
-
-    const tx = new TransactionBuilder(new Account(issuerAccount.accountId(), issuerAccount.sequence), {
-      fee: String(BASE_FEE),
-      networkPassphrase: TESTNET_PASSPHRASE,
-    })
-      .addOperation(
-        Operation.createClaimableBalance({
-          asset,
-          amount: DEMO_AMOUNT_DECIMAL,
-          claimants: [new Claimant(session.publicKey, Claimant.predicateUnconditional())],
-        }),
-      )
-      .setTimeout(60)
-      .build();
-    tx.sign(issuerKp);
-
-    const submitRes = await server.submitTransaction(tx);
-    const claimsRes = await server
-      .claimableBalances()
-      .claimant(session.publicKey)
-      .asset(asset)
-      .limit(5)
-      .call();
-    const createdBalanceId = claimsRes.records[0]?.id ?? `cb_${submitRes.hash.slice(0, 24)}`;
-
-    await prisma.demoClaimGrant.create({
-      data: {
+          return {
+            expectedTxHash,
+            submit: async () => {
+              try {
+                const submitRes = await server.submitTransaction(tx);
+                const claimsRes = await server
+                  .claimableBalances()
+                  .claimant(session.publicKey)
+                  .asset(asset)
+                  .limit(5)
+                  .call();
+                const createdBalanceId =
+                  claimsRes.records[0]?.id ?? `cb_${submitRes.hash.slice(0, 24)}`;
+                return {
+                  outcome: "SUBMITTED" as const,
+                  txHash: submitRes.hash,
+                  balanceId: createdBalanceId,
+                };
+              } catch (err) {
+                const status =
+                  typeof err === "object" && err !== null
+                    ? (err as { response?: { status?: unknown } }).response?.status
+                    : undefined;
+                if (status === 400) {
+                  return {
+                    outcome: "REJECTED" as const,
+                    errorMessage: err instanceof Error ? err.message : "Transaction rejected.",
+                  };
+                }
+                return {
+                  outcome: "TIMEOUT" as const,
+                  txHash: expectedTxHash,
+                  errorMessage:
+                    err instanceof Error ? err.message : "Transaction submission timed out.",
+                };
+              }
+            },
+          };
+        },
+      },
+      {
         recipientPublicKey: session.publicKey,
         ipHash,
-        network: "TESTNET",
         assetCode: demoAssetCode,
         assetIssuer: issuerKp.publicKey(),
-        balanceId: createdBalanceId,
-        txHash: submitRes.hash,
+        amountDecimal: DEMO_AMOUNT_DECIMAL,
         amountStroops: DEMO_AMOUNT_STROOPS,
-        status: "CREATED",
       },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        actorType: "RECIPIENT",
-        actorId: session.publicKey,
-        action: "DEMO_CLAIM_CREATED",
-        resourceType: "DEMO_CLAIM_GRANT",
-        resourceId: createdBalanceId,
-        safeMetadata: { assetCode: demoAssetCode, txHash: submitRes.hash },
-      },
-    });
+    );
 
     return NextResponse.json(
       {
         network: "TESTNET",
-        assetCode: demoAssetCode,
-        assetIssuer: issuerKp.publicKey(),
-        amount: DEMO_AMOUNT_DECIMAL,
-        balanceId: createdBalanceId,
-        txHash: submitRes.hash,
+        status: result.status,
+        assetCode: result.assetCode,
+        assetIssuer: result.assetIssuer,
+        amount: result.amount,
+        balanceId: result.balanceId,
+        txHash: result.txHash,
+        message: result.message,
       },
-      { status: 201 },
+      { status: result.httpStatus },
     );
   } catch (error) {
     return mapOrchestrationError(error);

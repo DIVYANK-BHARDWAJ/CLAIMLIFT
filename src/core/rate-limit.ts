@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { NextRequest } from "next/server";
+import { getTrustedProxyHops } from "@/config/env";
 import { createPostgresRateLimitStore, getPrismaClient } from "@/db";
 import type { AuthSessionContext } from "./auth";
 import { CoreOrchestrationError } from "./errors";
@@ -156,14 +158,33 @@ function hashIdentifier(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex").slice(0, 24);
 }
 
-export function extractClientIp(request: Request | NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+export function extractClientIp(
+  request: Request | NextRequest,
+  options?: { readonly trustedProxyHops?: number | undefined },
+): string {
+  const trustedProxyHops = options?.trustedProxyHops ?? getTrustedProxyHops();
+
+  // Only trust forwarding headers when the deployment explicitly declares proxy hops.
+  if (trustedProxyHops > 0) {
+    const forwarded = request.headers.get("x-forwarded-for");
+    if (forwarded) {
+      const validIps = forwarded
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => isIP(part) !== 0);
+      if (validIps.length > 0) {
+        const index = validIps.length - trustedProxyHops;
+        const selected = index >= 0 ? validIps[index] : validIps[validIps.length - 1];
+        if (selected) return selected;
+      }
+    }
+
+    const realIp = request.headers.get("x-real-ip")?.trim();
+    if (realIp && isIP(realIp) !== 0) {
+      return realIp;
+    }
   }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
+
   return "127.0.0.1";
 }
 

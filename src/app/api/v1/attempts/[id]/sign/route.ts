@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  CoreOrchestrationError,
   enforceRateLimit,
   getRecoveryOrchestrator,
   requireCsrfProtection,
@@ -7,6 +8,7 @@ import {
   requireRecipientAuth,
   requireResourceOwner,
   requireTrustedOrigin,
+  verifyRecipientSignedTransaction,
 } from "@/core";
 import { mapOrchestrationError, parseStrictJsonObject } from "../../../error-response";
 
@@ -45,7 +47,32 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const existing = await orchestrator.getAttempt(id);
     requireResourceOwner(session, existing);
 
-    await orchestrator.submitRecipientSignature(id, signedTxXdr, networkPassphrase);
+    if (existing.status === "RECIPIENT_SIGNED") {
+      if (!existing.quoteId || !existing.expectedTxHash || !existing.recipientSignedTxXdr) {
+        throw new CoreOrchestrationError(
+          "INVALID_REQUEST",
+          "Attempt is missing verified recipient-signed state.",
+          { httpStatus: 409 },
+        );
+      }
+      const quote = await orchestrator.getQuote(existing.quoteId);
+      verifyRecipientSignedTransaction({
+        recipientSignedTxXdr: signedTxXdr,
+        expectedTxHash: existing.expectedTxHash,
+        quote,
+        networkPassphrase,
+      });
+      if (signedTxXdr !== existing.recipientSignedTxXdr) {
+        throw new CoreOrchestrationError(
+          "TX_BODY_MISMATCH",
+          "Supplied signed XDR does not match the previously verified recipient-signed transaction.",
+          { httpStatus: 409 },
+        );
+      }
+    } else {
+      await orchestrator.submitRecipientSignature(id, signedTxXdr, networkPassphrase);
+    }
+
     const attempt = await orchestrator.applyProviderSignature(id);
     return NextResponse.json(attempt, { status: 200 });
   } catch (error) {

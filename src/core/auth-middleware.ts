@@ -24,7 +24,13 @@ export function extractSessionToken(request: Request | NextRequest): string | nu
       const [name, ...rest] = part.trim().split("=");
       if (name === SESSION_COOKIE_NAME) {
         const val = rest.join("=").trim();
-        if (val.length > 0) return decodeURIComponent(val);
+        if (val.length > 0) {
+          try {
+            return decodeURIComponent(val);
+          } catch {
+            return null;
+          }
+        }
       }
     }
   }

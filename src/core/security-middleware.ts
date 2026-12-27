@@ -1,6 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
-import { getAllowedOriginsConfig, getCsrfSecret, getKillSwitchConfig } from "@/config/env";
+import {
+  getAllowedOriginsConfig,
+  getCsrfSecret,
+  getHorizonReadinessTimeoutMs,
+  getKillSwitchConfig,
+} from "@/config/env";
 import { createPostgresRepositories, ensureActiveDatabaseConnection, getPrismaClient } from "@/db";
 import { createTestnetHorizonClient } from "@/stellar";
 import type { AuthSessionContext } from "./auth";
@@ -56,7 +61,13 @@ function extractCookieValue(request: Request | NextRequest, name: string): strin
     const [k, ...rest] = part.trim().split("=");
     if (k === name) {
       const v = rest.join("=").trim();
-      if (v.length > 0) return decodeURIComponent(v);
+      if (v.length > 0) {
+        try {
+          return decodeURIComponent(v);
+        } catch {
+          return null;
+        }
+      }
     }
   }
   return null;
@@ -190,7 +201,7 @@ export async function checkHorizonReadinessCached(options?: {
         if (options?.checkHorizon) {
           return await options.checkHorizon();
         }
-        const client = createTestnetHorizonClient({ timeoutMs: 2500 });
+        const client = createTestnetHorizonClient({ timeoutMs: getHorizonReadinessTimeoutMs() });
         await client.fetchLatestLedger();
         return true;
       } catch {
