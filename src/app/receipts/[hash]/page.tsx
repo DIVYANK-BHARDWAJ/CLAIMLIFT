@@ -13,7 +13,7 @@ import {
 } from "@/components/ui";
 import { getRecoveryOrchestrator } from "@/core";
 import { stroopsToDecimal } from "@/lib/format-stroops";
-import { truncateMiddle } from "@/lib/utils";
+import { sanitizeExternalHttpsUrl, truncateMiddle } from "@/lib/utils";
 import { verifyTransactionOnTestnet, type IndependentVerificationStatus } from "@/stellar";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +33,9 @@ export default async function PublicReceiptPage(context: { params: Promise<{ has
   ]);
 
   const assetLabel = verification.assetCode ?? storedReceipt?.asset.code ?? "Asset";
+  const safeExplorerUrl = sanitizeExternalHttpsUrl(verification.explorerUrl, [
+    "https://stellar.expert",
+  ]);
 
   return (
     <div className="animate-fade-up space-y-10">
@@ -66,15 +69,17 @@ export default async function PublicReceiptPage(context: { params: Promise<{ has
             <p className="mt-3 font-mono text-xs break-all text-ink-muted">{verification.txHash}</p>
           </div>
 
-          <a
-            href={verification.explorerUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.02] px-5 text-[12.5px] font-medium text-[#f0eef5] transition-colors hover:border-white/[0.3] hover:bg-white/[0.06]"
-          >
-            View on Stellar Expert (Testnet)
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </a>
+          {safeExplorerUrl ? (
+            <a
+              href={safeExplorerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.02] px-5 text-[12.5px] font-medium text-[#f0eef5] transition-colors hover:border-white/[0.3] hover:bg-white/[0.06]"
+            >
+              View on Stellar Expert (Testnet)
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
         </div>
       </div>
 
