@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Horizon, TransactionBuilder } from "@stellar/stellar-sdk";
+import { FeeBumpTransaction, Horizon, TransactionBuilder } from "@stellar/stellar-sdk";
 import { getSubmissionTimeoutConfig } from "@/config/env";
 import {
   transitionRecoveryAttempt,
@@ -138,6 +138,23 @@ export function createHorizonTestnetSubmitter(options?: {
         let actualProviderCompensationStroops: string | null = null;
 
         if (tx.successful) {
+          let expectedProviderPub: string | null = null;
+          let expectedRecipientPub: string | null = null;
+          if (tx.envelope_xdr) {
+            try {
+              const decoded = TransactionBuilder.fromXDR(tx.envelope_xdr, TESTNET_PASSPHRASE);
+              if (
+                !(decoded instanceof FeeBumpTransaction) &&
+                decoded.operations[0]?.type === "payment"
+              ) {
+                expectedProviderPub = decoded.source;
+                expectedRecipientPub = decoded.operations[0].destination;
+              }
+            } catch {
+              // Envelope validation below will reject malformed XDR.
+            }
+          }
+
           try {
             const effectsPage = await withSubmissionTimeout(
               server.effects().forTransaction(txHash).limit(50).call(),
@@ -146,15 +163,22 @@ export function createHorizonTestnetSubmitter(options?: {
             );
             for (const eff of effectsPage.records) {
               const rec = eff as unknown as Record<string, unknown>;
+              const effAccount = typeof rec["account"] === "string" ? rec["account"] : null;
               if (
                 rec["type"] === "claimable_balance_claimed" &&
                 typeof rec["amount"] === "string"
               ) {
                 actualClaimedStroops = decimalToStroops(rec["amount"]);
               } else if (rec["type"] === "account_credited" && typeof rec["amount"] === "string") {
-                if (rec["asset_type"] === "native") {
+                if (
+                  rec["asset_type"] === "native" &&
+                  (!expectedRecipientPub || effAccount === expectedRecipientPub)
+                ) {
                   actualXlmFundedStroops = decimalToStroops(rec["amount"]);
-                } else {
+                } else if (
+                  rec["asset_type"] !== "native" &&
+                  (!expectedProviderPub || effAccount === expectedProviderPub)
+                ) {
                   actualProviderCompensationStroops = decimalToStroops(rec["amount"]);
                 }
               }

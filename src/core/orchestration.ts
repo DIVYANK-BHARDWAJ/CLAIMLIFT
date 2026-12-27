@@ -546,7 +546,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
 
         if (mustReconcileBeforeRetry(attempt.status)) {
           requireOperationalCapability("RECONCILIATION");
-          return reconcileAttemptByHash({
+          const reconciled = await reconcileAttemptByHash({
             attempt,
             quote,
             submitter: deps.submitter,
@@ -554,6 +554,15 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
             receipts: deps.receipts,
             now: nowIso(),
           });
+          if (reconciled.attempt.status === "CONFIRMED") {
+            await deps.onReservationConsumed?.(quote.quoteId);
+          } else if (reconciled.attempt.status === "UNKNOWN" && reconciled.attempt.expectedTxHash) {
+            await deps.onEnqueueReconciliation?.(
+              reconciled.attempt.attemptId,
+              reconciled.attempt.expectedTxHash,
+            );
+          }
+          return reconciled;
         }
 
         if (!attempt.signedTxXdr || !attempt.expectedTxHash) {
@@ -613,6 +622,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
             submitting,
           );
           await deps.attempts.save(failed);
+          await deps.onReservationReleased?.(quote.quoteId, "HORIZON_TX_REJECTED");
           return { attempt: failed, receipt: null };
         }
 

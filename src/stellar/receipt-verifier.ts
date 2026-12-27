@@ -1,6 +1,7 @@
 import {
   FeeBumpTransaction,
   Horizon,
+  Keypair,
   MemoNone,
   TransactionBuilder,
   type Transaction,
@@ -87,6 +88,8 @@ export async function verifyTransactionOnTestnet(
     readonly expectedBalanceId?: string | undefined;
     readonly expectedAssetCode?: string | undefined;
     readonly expectedAssetIssuer?: string | undefined;
+    readonly expectedXlmFundingStroops?: string | undefined;
+    readonly expectedProviderCompensationStroops?: string | undefined;
     readonly horizonUrl?: string | undefined;
   },
 ): Promise<IndependentReceiptVerification> {
@@ -315,9 +318,32 @@ export async function verifyTransactionOnTestnet(
     (options?.expectedBalanceId &&
       balanceId?.toLowerCase() !== options.expectedBalanceId.toLowerCase()) ||
     (options?.expectedAssetCode && assetCode !== options.expectedAssetCode) ||
-    (options?.expectedAssetIssuer && assetIssuer !== options.expectedAssetIssuer);
+    (options?.expectedAssetIssuer && assetIssuer !== options.expectedAssetIssuer) ||
+    (options?.expectedXlmFundingStroops &&
+      xlmFundingStroops !== options.expectedXlmFundingStroops) ||
+    (options?.expectedProviderCompensationStroops &&
+      providerCompensationStroops !== options.expectedProviderCompensationStroops);
 
-  if (!allOpsMatch || expectationMismatch) {
+  const txHashBytes = decoded.hash();
+  const hasValidSigner = (pubKey: string | null): boolean => {
+    if (!pubKey) return false;
+    try {
+      const kp = Keypair.fromPublicKey(pubKey);
+      return decoded.signatures.some((decorated) => {
+        try {
+          return kp.verify(txHashBytes, decorated.signature);
+        } catch {
+          return false;
+        }
+      });
+    } catch {
+      return false;
+    }
+  };
+  const bothSignersVerified =
+    hasValidSigner(providerPublicKey) && hasValidSigner(recipientPublicKey);
+
+  if (!allOpsMatch || expectationMismatch || !bothSignersVerified) {
     return {
       status: "UNVERIFIABLE",
       network: TESTNET_NETWORK,
@@ -335,8 +361,10 @@ export async function verifyTransactionOnTestnet(
       xlmFundingStroops,
       providerCompensationStroops,
       reason: expectationMismatch
-        ? "Decoded transaction did not match the expected balance ID, asset code, or issuer."
-        : "Decoded transaction did not match all 4 canonical CLAIMLIFT recovery operations.",
+        ? "Decoded transaction did not match the expected balance ID, asset code, issuer, or amounts."
+        : !allOpsMatch
+          ? "Decoded transaction did not match all 4 canonical CLAIMLIFT recovery operations."
+          : "Decoded transaction is missing a valid cryptographic signature from provider or recipient.",
       operationChecks,
     };
   }
