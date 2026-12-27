@@ -47,18 +47,43 @@ export interface QuoteRepository {
   updateStatus(quoteId: string, status: QuoteStatus): Promise<void>;
 }
 
+export interface PaginationOptions {
+  readonly cursor?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly sessionId?: string | undefined;
+  readonly status?: string | undefined;
+}
+
+export interface PaginatedResult<T> {
+  readonly items: readonly T[];
+  readonly nextCursor: string | null;
+  readonly hasMore: boolean;
+  readonly limit: number;
+}
+
+export interface AttemptSummaryStats {
+  readonly totalAttempts: number;
+  readonly statusCounts: Record<string, number>;
+}
+
 export interface AttemptRepository {
   create(attempt: StoredRecoveryAttempt): Promise<void>;
   getById(attemptId: string): Promise<StoredRecoveryAttempt | null>;
   save(attempt: StoredRecoveryAttempt): Promise<void>;
   listByRecipient(recipientPublicKey: string): Promise<readonly StoredRecoveryAttempt[]>;
   listAll(): Promise<readonly StoredRecoveryAttempt[]>;
+  listByRecipientPage?(
+    recipientPublicKey: string,
+    options?: PaginationOptions,
+  ): Promise<PaginatedResult<StoredRecoveryAttempt>>;
+  getSummaryStats?(): Promise<AttemptSummaryStats>;
 }
 
 export interface ReceiptRepository {
   save(receipt: RecoveryReceipt): Promise<void>;
   getByTxHash(txHash: string): Promise<RecoveryReceipt | null>;
   listAll(): Promise<readonly RecoveryReceipt[]>;
+  countAll?(): Promise<number>;
 }
 
 export interface IdempotencyStore {

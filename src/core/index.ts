@@ -37,6 +37,7 @@ export {
 export {
   createHorizonTestnetSubmitter,
   reconcileAttemptByHash,
+  reconcileSelfRecoveryAttemptByHash,
   type ReconcileResult,
 } from "./reconciliation";
 

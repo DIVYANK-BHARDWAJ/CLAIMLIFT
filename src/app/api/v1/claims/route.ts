@@ -10,6 +10,13 @@ export async function GET(request: NextRequest) {
   try {
     await enforceRateLimit(request, { category: "PUBLIC_INSPECT" });
     const accountId = request.nextUrl.searchParams.get("accountId")?.trim() ?? "";
+    const cursor = request.nextUrl.searchParams.get("cursor")?.trim() || undefined;
+    const rawLimit = request.nextUrl.searchParams.get("limit")?.trim();
+    const parsedLimit = rawLimit ? Number(rawLimit) : undefined;
+    const limit =
+      parsedLimit !== undefined && Number.isInteger(parsedLimit) && parsedLimit >= 1
+        ? Math.min(100, parsedLimit)
+        : undefined;
 
     if (accountId.length === 0) {
       return NextResponse.json(
@@ -25,6 +32,8 @@ export async function GET(request: NextRequest) {
     }
 
     const result = await inspectAccountClaims(accountId, {
+      cursor,
+      limit,
       resolveProvider: resolveProviderForInspection,
       checkProviderConnected: isLiveProviderConnected,
     });

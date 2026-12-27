@@ -123,7 +123,16 @@ function makeMockHorizonClient(overrides?: {
           num_sponsoring: 0,
           num_sponsored: 0,
           last_modified_ledger: 500_000,
-          balances: [{ asset_type: "native", balance: "100.0000000" }],
+          balances: [
+            { asset_type: "native", balance: "100.0000000" },
+            {
+              asset_type: "credit_alphanum12",
+              asset_code: "TLIFT",
+              asset_issuer: ISSUER_KP.publicKey(),
+              balance: "0.0000000",
+              is_authorized: true,
+            },
+          ],
         };
       }
       if (overrides?.account !== undefined) return overrides.account;

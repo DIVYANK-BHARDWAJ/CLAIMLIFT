@@ -2,8 +2,8 @@ import {
   FeeBumpTransaction,
   Keypair,
   MemoNone,
+  Transaction,
   TransactionBuilder,
-  type Transaction,
 } from "@stellar/stellar-sdk";
 
 type DecodedOperation = Transaction["operations"][number];
@@ -41,7 +41,10 @@ function reject(message: string): never {
   throw new StellarAdapterError("TX_VALIDATION_FAILED", message);
 }
 
-function decodeTestnetTransaction(xdr: string, expectedPassphrase: string): Transaction {
+export function decodeTestnetTransaction(
+  xdr: string,
+  expectedPassphrase: string = TESTNET_PASSPHRASE,
+): Transaction {
   if (expectedPassphrase !== TESTNET_PASSPHRASE) {
     throw new StellarAdapterError(
       "UNSUPPORTED_NETWORK",
@@ -248,6 +251,122 @@ export function verifyCanonicalRecoveryTransaction(
     signatureCount: tx.signatures.length,
     signerPublicKeysPresent,
   };
+}
+
+export interface ExpectedSelfRecoveryTerms {
+  readonly recipientPublicKey: string;
+  readonly balanceId: string;
+  readonly assetCode: string;
+  readonly assetIssuer: string | null;
+  readonly isNativeAsset: boolean;
+  readonly maxFeeStroops?: string | undefined;
+  readonly expectedSequence?: string | undefined;
+}
+
+/**
+ * Cryptographically verifies a Route A (DIRECT_CLAIM) or Route B (SELF_FUNDED_TRUSTLINE_AND_CLAIM)
+ * recipient-signed transaction on Stellar Testnet. Rejects unexpected operations or signers.
+ */
+export function verifySelfRecoveryTransaction(
+  xdr: string,
+  expected: ExpectedSelfRecoveryTerms,
+  networkPassphrase: string = TESTNET_PASSPHRASE,
+): {
+  readonly route: "DIRECT_CLAIM" | "SELF_FUNDED_TRUSTLINE_AND_CLAIM";
+  readonly txHashHex: string;
+} {
+  if (networkPassphrase !== TESTNET_PASSPHRASE) {
+    reject("Self-recovery transactions are restricted to Stellar Testnet.");
+  }
+
+  let tx: Transaction;
+  try {
+    const parsed = TransactionBuilder.fromXDR(xdr, networkPassphrase);
+    if (!(parsed instanceof Transaction)) {
+      reject("Expected a standard Stellar transaction envelope.");
+    }
+    tx = parsed;
+  } catch (error) {
+    if (error instanceof StellarAdapterError) throw error;
+    reject("Failed to decode self-recovery transaction XDR.");
+  }
+
+  if (tx.source !== expected.recipientPublicKey) {
+    reject("Transaction source account does not match authenticated recipient.");
+  }
+
+  if (tx.memo.type !== MemoNone) {
+    reject("Self-recovery transactions must use MemoNone.");
+  }
+
+  if (!tx.timeBounds || Number(tx.timeBounds.maxTime) <= 0) {
+    reject("Self-recovery transactions must include bounded positive timeBounds.");
+  }
+
+  if (expected.maxFeeStroops !== undefined && BigInt(tx.fee) > BigInt(expected.maxFeeStroops)) {
+    reject(`Transaction fee ${tx.fee} exceeds maximum allowed ${expected.maxFeeStroops}.`);
+  }
+
+  if (expected.expectedSequence !== undefined && tx.sequence !== expected.expectedSequence) {
+    reject("Transaction sequence number does not match authorized draft.");
+  }
+
+  if (tx.operations.length === 1) {
+    const op = tx.operations[0]!;
+    if (op.type !== "claimClaimableBalance") {
+      reject(`Expected claimClaimableBalance operation, found ${op.type}.`);
+    }
+    if ((op.source ?? tx.source) !== expected.recipientPublicKey) {
+      reject("Claim operation source must be recipient.");
+    }
+    if (op.balanceId.toLowerCase() !== expected.balanceId.toLowerCase()) {
+      reject("Claim operation balanceId does not match requested balanceId.");
+    }
+    assertTransactionSignedBy(xdr, expected.recipientPublicKey, networkPassphrase);
+    return { route: "DIRECT_CLAIM", txHashHex: Buffer.from(tx.hash()).toString("hex") };
+  }
+
+  if (tx.operations.length === 2) {
+    if (expected.isNativeAsset || !expected.assetIssuer) {
+      reject("Two-operation self-recovery is only valid for issued assets requiring a trustline.");
+    }
+    const op0 = tx.operations[0]!;
+    const op1 = tx.operations[1]!;
+    if (op0.type !== "changeTrust") {
+      reject(`Expected changeTrust as first operation, found ${op0.type}.`);
+    }
+    if ((op0.source ?? tx.source) !== expected.recipientPublicKey) {
+      reject("Trustline operation source must be recipient.");
+    }
+    if (
+      !("code" in op0.line) ||
+      op0.line.code !== expected.assetCode ||
+      op0.line.issuer !== expected.assetIssuer
+    ) {
+      reject("Trustline asset does not match the claimed asset.");
+    }
+    if (/^0(?:\.0+)?$/.test(op0.limit)) {
+      reject("Trustline limit cannot be zero (trustline removal is not permitted).");
+    }
+    if (op1.type !== "claimClaimableBalance") {
+      reject(`Expected claimClaimableBalance as second operation, found ${op1.type}.`);
+    }
+    if ((op1.source ?? tx.source) !== expected.recipientPublicKey) {
+      reject("Claim operation source must be recipient.");
+    }
+    if (op1.balanceId.toLowerCase() !== expected.balanceId.toLowerCase()) {
+      reject("Claim operation balanceId does not match requested balanceId.");
+    }
+    assertTransactionSignedBy(xdr, expected.recipientPublicKey, networkPassphrase);
+    return {
+      route: "SELF_FUNDED_TRUSTLINE_AND_CLAIM",
+      txHashHex: Buffer.from(tx.hash()).toString("hex"),
+    };
+  }
+
+  reject(
+    `Expected 1 (DIRECT_CLAIM) or 2 (SELF_FUNDED_TRUSTLINE_AND_CLAIM) operations, found ${tx.operations.length}.`,
+  );
 }
 
 /**

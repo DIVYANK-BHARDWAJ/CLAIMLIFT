@@ -9,12 +9,14 @@ import {
   createPostgresRepositories,
   createPostgresWorkerRepository,
   disconnectPrismaClient,
+  ensureActiveDatabaseConnection,
   getPrismaClient,
 } from "@/db";
 
 async function main() {
   const config = getWorkerConfig();
-  const prisma = getPrismaClient();
+  await ensureActiveDatabaseConnection("WORKER");
+  const prisma = getPrismaClient("WORKER");
   const repos = createPostgresRepositories(prisma);
   const workerRepo = createPostgresWorkerRepository(prisma);
   const inventoryService = createPostgresProviderInventoryService(prisma);

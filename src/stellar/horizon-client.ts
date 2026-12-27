@@ -113,6 +113,12 @@ export function assertValidEd25519PublicKey(accountId: string): void {
   }
 }
 
+export interface HorizonClaimableBalancesPage {
+  readonly records: readonly HorizonClaimableBalanceRecord[];
+  readonly nextCursor: string | null;
+  readonly hasMore: boolean;
+}
+
 export interface StellarHorizonClient {
   readonly config: StellarTestnetConfig;
   fetchLatestLedger(): Promise<HorizonLatestLedgerResponse>;
@@ -121,6 +127,10 @@ export interface StellarHorizonClient {
     accountId: string,
     limit?: number,
   ): Promise<readonly HorizonClaimableBalanceRecord[]>;
+  fetchClaimableBalancesPage?(
+    accountId: string,
+    options?: { readonly cursor?: string | undefined; readonly limit?: number | undefined },
+  ): Promise<HorizonClaimableBalancesPage>;
   fetchClaimableBalanceById(balanceId: string): Promise<HorizonClaimableBalanceRecord | null>;
   fetchAsset(assetCode: string, assetIssuer: string): Promise<HorizonAssetRecord | null>;
 }
@@ -220,19 +230,88 @@ export function createTestnetHorizonClient(
       }
     },
 
+    async fetchClaimableBalancesPage(
+      accountId: string,
+      options?: { readonly cursor?: string | undefined; readonly limit?: number | undefined },
+    ): Promise<HorizonClaimableBalancesPage> {
+      assertValidEd25519PublicKey(accountId);
+      const boundedLimit = Math.max(1, Math.min(options?.limit ?? 25, 100));
+      try {
+        let query = server.claimableBalances().claimant(accountId).limit(boundedLimit);
+        if (options?.cursor && options.cursor.trim().length > 0) {
+          query = query.cursor(options.cursor.trim());
+        }
+        const page = await withTimeout(query.call(), config.timeoutMs, "fetch claimable balances page");
+        const rawRecords = page.records as unknown as readonly (HorizonClaimableBalanceRecord & {
+          paging_token?: string;
+        })[];
+        const seen = new Set<string>();
+        const deduped: HorizonClaimableBalanceRecord[] = [];
+        for (const rec of rawRecords) {
+          if (!seen.has(rec.id)) {
+            seen.add(rec.id);
+            deduped.push(rec);
+          }
+        }
+        const hasMore = rawRecords.length >= boundedLimit;
+        const lastToken = rawRecords[rawRecords.length - 1]?.paging_token ?? null;
+        return {
+          records: deduped,
+          nextCursor: hasMore ? lastToken : null,
+          hasMore,
+        };
+      } catch (error) {
+        if (error instanceof StellarAdapterError) throw error;
+        throw new StellarAdapterError(
+          "HORIZON_ERROR",
+          extractHorizonErrorMessage(
+            error,
+            "Failed to fetch paginated claimable balances from Horizon Testnet.",
+          ),
+          { retryable: true, httpStatus: getHttpStatus(error), cause: error },
+        );
+      }
+    },
+
     async fetchClaimableBalancesForClaimant(
       accountId: string,
-      limit = 20,
+      limit = 50,
+      maxPages = 4,
     ): Promise<readonly HorizonClaimableBalanceRecord[]> {
       assertValidEd25519PublicKey(accountId);
       const boundedLimit = Math.max(1, Math.min(limit, 50));
+      const boundedPages = Math.max(1, Math.min(maxPages, 10));
       try {
-        const page = await withTimeout(
+        const seen = new Set<string>();
+        const collected: HorizonClaimableBalanceRecord[] = [];
+        let page = await withTimeout(
           server.claimableBalances().claimant(accountId).limit(boundedLimit).call(),
           config.timeoutMs,
           "fetch claimable balances",
         );
-        return page.records as unknown as readonly HorizonClaimableBalanceRecord[];
+
+        for (let p = 0; p < boundedPages; p++) {
+          const records = page.records as unknown as readonly HorizonClaimableBalanceRecord[];
+          for (const rec of records) {
+            if (!seen.has(rec.id)) {
+              seen.add(rec.id);
+              collected.push(rec);
+            }
+          }
+          if (records.length < boundedLimit || typeof page.next !== "function") {
+            break;
+          }
+          const nextPage = await withTimeout(
+            page.next(),
+            config.timeoutMs,
+            `fetch claimable balances page ${p + 2}`,
+          );
+          if (!nextPage || nextPage.records.length === 0) {
+            break;
+          }
+          page = nextPage;
+        }
+        return collected;
       } catch (error) {
         if (error instanceof StellarAdapterError) throw error;
         throw new StellarAdapterError(

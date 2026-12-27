@@ -1,5 +1,15 @@
 export { createPostgresAuthRepository, type PostgresAuthRepository } from "./auth-repository";
-export { createPrismaClient, disconnectPrismaClient, getPrismaClient } from "./client";
+export {
+  buildPooledDatabaseUrl,
+  createPrismaClient,
+  disconnectPrismaClient,
+  ensureActiveDatabaseConnection,
+  getConnectionPoolConfig,
+  getPrismaClient,
+  getPrismaGeneration,
+  type DatabaseProcessRole,
+  type PoolBudgetInfo,
+} from "./client";
 export { mapDatabaseError } from "./errors";
 export {
   createPostgresProviderCatalog,

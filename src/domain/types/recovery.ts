@@ -70,6 +70,7 @@ export interface RecoveryAttempt {
   readonly asset: IssuedAsset;
   readonly status: AttemptStatus;
   readonly quoteId: string | null;
+  readonly recoveryRoute?: RecoveryRouteType | undefined;
   readonly txBodyHash: string | null;
   readonly expectedTxHash: string | null;
   readonly ledgerSequence: number | null;
@@ -81,6 +82,11 @@ export interface RecoveryAttempt {
 }
 
 export type ReceiptVerificationStatus = "VERIFIED" | "MISMATCH" | "NOT_FOUND";
+
+export type RecoveryRouteType =
+  | "DIRECT_CLAIM"
+  | "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+  | "PROVIDER_FUNDED_XLM";
 
 export interface ReceiptOperationCheck {
   readonly index: number;
@@ -97,6 +103,7 @@ export interface ReceiptOperationCheck {
 export interface RecoveryReceipt {
   readonly receiptId: string;
   readonly network: StellarNetwork;
+  readonly recoveryRoute?: RecoveryRouteType | undefined;
   readonly txHash: string;
   readonly attemptId: string;
   readonly quoteId: string;

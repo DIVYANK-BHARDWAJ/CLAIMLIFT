@@ -13,6 +13,7 @@ import {
   resolveTestnetConfig,
   TESTNET_PASSPHRASE,
   verifyCanonicalRecoveryTransaction,
+  verifySelfRecoveryTransaction,
 } from "@/stellar";
 import { quoteToExpectedTerms } from "./dual-sig-coordinator";
 import { CoreOrchestrationError } from "./errors";
@@ -453,6 +454,151 @@ export async function reconcileAttemptByHash(deps: {
       reason: "Transaction outcome and ledger effects independently verified on Stellar Testnet.",
       actor: "RECONCILER",
       timestamp: deps.now,
+      ledgerSequence: lookup.ledgerSequence,
+      metadata: { receiptId: receipt.receiptId, txHash: receipt.txHash },
+    }),
+    draftTxXdr: deps.attempt.draftTxXdr,
+    recipientSignedTxXdr: deps.attempt.recipientSignedTxXdr,
+    signedTxXdr: deps.attempt.signedTxXdr,
+  };
+  await deps.attempts.save(confirmed);
+
+  return { attempt: confirmed, receipt };
+}
+
+/**
+ * Hash-first reconciliation for Route A (DIRECT_CLAIM) and Route B
+ * (SELF_FUNDED_TRUSTLINE_AND_CLAIM). Queries Horizon by expectedTxHash, verifies the
+ * signed envelope and ledger success, and persists a zero-provider-fee RecoveryReceipt.
+ */
+export async function reconcileSelfRecoveryAttemptByHash(deps: {
+  readonly attempt: StoredRecoveryAttempt;
+  readonly recoveryRoute: "DIRECT_CLAIM" | "SELF_FUNDED_TRUSTLINE_AND_CLAIM";
+  readonly submitter: StellarSubmitterPort;
+  readonly attempts: AttemptRepository;
+  readonly receipts: ReceiptRepository;
+  readonly now: () => string;
+}): Promise<{ readonly attempt: StoredRecoveryAttempt; readonly receipt: RecoveryReceipt | null }> {
+  const expectedTxHash = deps.attempt.expectedTxHash;
+  if (!expectedTxHash) {
+    throw new CoreOrchestrationError(
+      "TX_HASH_MISSING",
+      `Attempt "${deps.attempt.attemptId}" has no expected transaction hash to reconcile.`,
+      { httpStatus: 409 },
+    );
+  }
+
+  const lookup = await deps.submitter.lookupTransactionByHash(expectedTxHash);
+  if (!lookup.found) {
+    const updated: StoredRecoveryAttempt = {
+      ...deps.attempt,
+      reconciliationAttempts: deps.attempt.reconciliationAttempts + 1,
+      updatedAt: deps.now(),
+    };
+    await deps.attempts.save(updated);
+    return { attempt: updated, receipt: null };
+  }
+
+  if (!lookup.successful || !lookup.ledgerSequence || !lookup.envelopeXdr) {
+    const failed = {
+      ...transitionRecoveryAttempt(deps.attempt, {
+        to: "FAILED",
+        reason: "Self-recovery transaction failed on Stellar Testnet.",
+        actor: "RECONCILER",
+        timestamp: deps.now(),
+        ledgerSequence: lookup.ledgerSequence,
+        lastErrorCode: "LEDGER_TX_FAILED",
+      }),
+      draftTxXdr: deps.attempt.draftTxXdr,
+      recipientSignedTxXdr: deps.attempt.recipientSignedTxXdr,
+      signedTxXdr: deps.attempt.signedTxXdr,
+    };
+    await deps.attempts.save(failed);
+    return { attempt: failed, receipt: null };
+  }
+
+  const isNative = deps.attempt.asset.code === "XLM" && !deps.attempt.asset.issuer;
+  try {
+    verifySelfRecoveryTransaction(lookup.envelopeXdr, {
+      recipientPublicKey: deps.attempt.recipientPublicKey,
+      balanceId: deps.attempt.balanceId,
+      assetCode: deps.attempt.asset.code,
+      assetIssuer: isNative ? null : deps.attempt.asset.issuer,
+      isNativeAsset: isNative,
+    });
+  } catch {
+    const failed = {
+      ...transitionRecoveryAttempt(deps.attempt, {
+        to: "FAILED",
+        reason: "On-ledger self-recovery transaction envelope did not match expected terms.",
+        actor: "RECONCILER",
+        timestamp: deps.now(),
+        ledgerSequence: lookup.ledgerSequence,
+        lastErrorCode: "SETTLEMENT_MISMATCH",
+      }),
+      draftTxXdr: deps.attempt.draftTxXdr,
+      recipientSignedTxXdr: deps.attempt.recipientSignedTxXdr,
+      signedTxXdr: deps.attempt.signedTxXdr,
+    };
+    await deps.attempts.save(failed);
+    return { attempt: failed, receipt: null };
+  }
+
+  const receipt: RecoveryReceipt = {
+    receiptId: `rcpt_${randomUUID()}`,
+    network: "TESTNET",
+    recoveryRoute: deps.recoveryRoute,
+    txHash: lookup.txHash,
+    attemptId: deps.attempt.attemptId,
+    quoteId: "",
+    balanceId: deps.attempt.balanceId,
+    asset: deps.attempt.asset,
+    recipientPublicKey: deps.attempt.recipientPublicKey,
+    providerPublicKey: "",
+    ledgerSequence: lookup.ledgerSequence,
+    verifiedAt: deps.now(),
+    verificationStatus: "VERIFIED",
+    actualGrossClaimedStroops: "0",
+    actualProviderCompensationStroops: "0",
+    actualRecipientNetStroops: "0",
+    actualXlmFundedStroops: "0",
+    actualNetworkFeeStroops: lookup.feeChargedStroops ?? "0",
+    operationChecks:
+      deps.recoveryRoute === "DIRECT_CLAIM"
+        ? [
+            {
+              index: 0,
+              operationType: "CLAIM_CLAIMABLE_BALANCE",
+              sourceAccount: deps.attempt.recipientPublicKey,
+              matched: true,
+              detail: "Verified 1-operation direct claim on Stellar Testnet ledger.",
+            },
+          ]
+        : [
+            {
+              index: 0,
+              operationType: "CHANGE_TRUST",
+              sourceAccount: deps.attempt.recipientPublicKey,
+              matched: true,
+              detail: "Verified recipient-funded trustline creation.",
+            },
+            {
+              index: 1,
+              operationType: "CLAIM_CLAIMABLE_BALANCE",
+              sourceAccount: deps.attempt.recipientPublicKey,
+              matched: true,
+              detail: "Verified claimable balance claim.",
+            },
+          ],
+  };
+  await deps.receipts.save(receipt);
+
+  const confirmed = {
+    ...transitionRecoveryAttempt(deps.attempt, {
+      to: "CONFIRMED",
+      reason: "Self-recovery settlement independently verified on Stellar Testnet.",
+      actor: "RECONCILER",
+      timestamp: deps.now(),
       ledgerSequence: lookup.ledgerSequence,
       metadata: { receiptId: receipt.receiptId, txHash: receipt.txHash },
     }),

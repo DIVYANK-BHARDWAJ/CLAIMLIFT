@@ -90,7 +90,8 @@ function toAttemptDomain(
     assetCode: string;
     assetIssuer: string;
     status: string;
-    quoteId: string;
+    quoteId: string | null;
+    recoveryRoute?: string;
     txBodyHash: string | null;
     expectedTxHash: string | null;
     ledgerSequence: number | null;
@@ -140,6 +141,14 @@ function toAttemptDomain(
     },
     status: row.status as AttemptStatus,
     quoteId: row.quoteId,
+    ...(row.recoveryRoute
+      ? {
+          recoveryRoute: row.recoveryRoute as
+            | "DIRECT_CLAIM"
+            | "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+            | "PROVIDER_FUNDED_XLM",
+        }
+      : {}),
     txBodyHash: row.txBodyHash,
     expectedTxHash: row.expectedTxHash,
     ledgerSequence: row.ledgerSequence,
@@ -157,14 +166,15 @@ function toAttemptDomain(
 function toReceiptDomain(row: {
   id: string;
   network: string;
+  recoveryRoute?: string;
   txHash: string;
   attemptId: string;
-  quoteId: string;
+  quoteId: string | null;
   balanceId: string;
   assetCode: string;
   assetIssuer: string;
   recipientPublicKey: string;
-  providerPublicKey: string;
+  providerPublicKey: string | null;
   ledgerSequence: number;
   verifiedAt: Date;
   verificationStatus: string;
@@ -178,16 +188,24 @@ function toReceiptDomain(row: {
   return {
     receiptId: row.id,
     network: row.network as StellarNetwork,
+    ...(row.recoveryRoute
+      ? {
+          recoveryRoute: row.recoveryRoute as
+            | "DIRECT_CLAIM"
+            | "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+            | "PROVIDER_FUNDED_XLM",
+        }
+      : {}),
     txHash: row.txHash,
     attemptId: row.attemptId,
-    quoteId: row.quoteId,
+    quoteId: row.quoteId ?? "",
     balanceId: row.balanceId,
     asset: {
       code: row.assetCode,
       issuer: row.assetIssuer,
     },
     recipientPublicKey: row.recipientPublicKey,
-    providerPublicKey: row.providerPublicKey,
+    providerPublicKey: row.providerPublicKey ?? "",
     ledgerSequence: row.ledgerSequence,
     verifiedAt: row.verifiedAt.toISOString(),
     verificationStatus: row.verificationStatus as RecoveryReceipt["verificationStatus"],
@@ -273,12 +291,10 @@ export function createPostgresRepositories(prisma: PrismaClient) {
 
   const attemptRepo: AttemptRepository = {
     async create(attempt: StoredRecoveryAttempt) {
-      if (!attempt.quoteId) {
-        throw new CoreOrchestrationError("INVALID_REQUEST", "Attempt must reference a quoteId.", {
-          httpStatus: 400,
-        });
-      }
-      const quoteId = attempt.quoteId;
+      const quoteId = attempt.quoteId ?? null;
+      const recoveryRoute =
+        (attempt as StoredRecoveryAttempt & { recoveryRoute?: string }).recoveryRoute ??
+        "PROVIDER_FUNDED_XLM";
       try {
         await prisma.$transaction(async (tx) => {
           await tx.attempt.create({
@@ -286,6 +302,7 @@ export function createPostgresRepositories(prisma: PrismaClient) {
               id: attempt.attemptId,
               sessionId: attempt.sessionId,
               quoteId,
+              recoveryRoute,
               recipientPublicKey: attempt.recipientPublicKey,
               balanceId: attempt.balanceId,
               assetCode: attempt.asset.code,
@@ -394,8 +411,9 @@ export function createPostgresRepositories(prisma: PrismaClient) {
       try {
         const rows = await prisma.attempt.findMany({
           where: { recipientPublicKey },
-          include: { events: { orderBy: { createdAt: "asc" } } },
-          orderBy: { updatedAt: "desc" },
+          include: { events: { orderBy: { createdAt: "asc" }, take: 50 } },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: 100,
         });
         return rows.map((r) => toAttemptDomain(r, r.events));
       } catch (error) {
@@ -403,15 +421,66 @@ export function createPostgresRepositories(prisma: PrismaClient) {
       }
     },
 
+    async listByRecipientPage(
+      recipientPublicKey: string,
+      options?: {
+        readonly cursor?: string | undefined;
+        readonly limit?: number | undefined;
+        readonly sessionId?: string | undefined;
+        readonly status?: string | undefined;
+      },
+    ) {
+      const limit = Math.min(100, Math.max(1, options?.limit ?? 25));
+      try {
+        const rows = await prisma.attempt.findMany({
+          where: {
+            recipientPublicKey,
+            ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
+            ...(options?.status && options.status !== "ALL" ? { status: options.status } : {}),
+          },
+          include: { events: { orderBy: { createdAt: "asc" }, take: 50 } },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        const hasMore = rows.length > limit;
+        const pageRows = hasMore ? rows.slice(0, limit) : rows;
+        const items = pageRows.map((r) => toAttemptDomain(r, r.events));
+        const nextCursor = hasMore ? (pageRows[pageRows.length - 1]?.id ?? null) : null;
+        return { items, nextCursor, hasMore, limit };
+      } catch (error) {
+        throw mapDatabaseError(error, "Failed to paginate recipient recovery attempts.");
+      }
+    },
+
     async listAll() {
       try {
         const rows = await prisma.attempt.findMany({
-          include: { events: { orderBy: { createdAt: "asc" } } },
-          orderBy: { updatedAt: "desc" },
+          include: { events: { orderBy: { createdAt: "asc" }, take: 50 } },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: 100,
         });
         return rows.map((r) => toAttemptDomain(r, r.events));
       } catch (error) {
         throw mapDatabaseError(error, "Failed to list recovery attempts.");
+      }
+    },
+
+    async getSummaryStats() {
+      try {
+        const grouped = await prisma.attempt.groupBy({
+          by: ["status"],
+          _count: { _all: true },
+        });
+        const statusCounts: Record<string, number> = {};
+        let totalAttempts = 0;
+        for (const g of grouped) {
+          statusCounts[g.status] = g._count._all;
+          totalAttempts += g._count._all;
+        }
+        return { totalAttempts, statusCounts };
+      } catch (error) {
+        throw mapDatabaseError(error, "Failed to compute attempt summary statistics.");
       }
     },
   };
@@ -424,14 +493,15 @@ export function createPostgresRepositories(prisma: PrismaClient) {
           create: {
             id: receipt.receiptId,
             attemptId: receipt.attemptId,
-            quoteId: receipt.quoteId,
+            quoteId: receipt.quoteId || null,
+            recoveryRoute: receipt.recoveryRoute ?? "PROVIDER_FUNDED_XLM",
             txHash: receipt.txHash,
             network: receipt.network,
             balanceId: receipt.balanceId,
             assetCode: receipt.asset.code,
             assetIssuer: receipt.asset.issuer,
             recipientPublicKey: receipt.recipientPublicKey,
-            providerPublicKey: receipt.providerPublicKey,
+            providerPublicKey: receipt.providerPublicKey || null,
             actualGrossClaimedStroops: BigInt(receipt.actualGrossClaimedStroops),
             actualProviderCompensationStroops: BigInt(receipt.actualProviderCompensationStroops),
             actualRecipientNetStroops: BigInt(receipt.actualRecipientNetStroops),
@@ -466,11 +536,20 @@ export function createPostgresRepositories(prisma: PrismaClient) {
     async listAll() {
       try {
         const rows = await prisma.receipt.findMany({
-          orderBy: { verifiedAt: "desc" },
+          orderBy: [{ verifiedAt: "desc" }, { id: "desc" }],
+          take: 100,
         });
         return rows.map(toReceiptDomain);
       } catch (error) {
         throw mapDatabaseError(error, "Failed to list recovery receipts.");
+      }
+    },
+
+    async countAll() {
+      try {
+        return await prisma.receipt.count();
+      } catch (error) {
+        throw mapDatabaseError(error, "Failed to count recovery receipts.");
       }
     },
   };

@@ -11,7 +11,7 @@ import { isTerminalAttemptStatus, transitionRecoveryAttempt } from "@/domain";
 import { CoreOrchestrationError, isCoreOrchestrationError } from "./errors";
 import { withAttemptLease } from "./idempotency";
 import { createStructuredLogger, redactSensitiveString, type StructuredLogger } from "./logger";
-import { reconcileAttemptByHash } from "./reconciliation";
+import { reconcileAttemptByHash, reconcileSelfRecoveryAttemptByHash } from "./reconciliation";
 import { requireOperationalCapability } from "./security-middleware";
 
 export function computeRetryBackoffMs(
@@ -82,6 +82,8 @@ export function createReconciliationWorker(deps: ReconciliationWorkerDeps) {
   let activeTickPromise: Promise<WorkerTickSummary> | null = null;
   let lastTickAt: string | null = null;
   let lastError: string | null = null;
+  let lastMaintenanceAtMs = 0;
+  const maintenanceIntervalMs = 60_000;
 
   async function processSingleJob(job: {
     readonly id: string;
@@ -110,8 +112,58 @@ export function createReconciliationWorker(deps: ReconciliationWorkerDeps) {
     }
 
     if (!attempt.quoteId) {
-      await deps.workerRepo.markJobFailed(job.id, "QUOTE_MISSING");
-      return "FAILED";
+      const route = (attempt as { recoveryRoute?: string }).recoveryRoute;
+      if (route !== "DIRECT_CLAIM" && route !== "SELF_FUNDED_TRUSTLINE_AND_CLAIM") {
+        await deps.workerRepo.markJobFailed(job.id, "QUOTE_MISSING");
+        return "FAILED";
+      }
+
+      logger.info("reconciliation_attempt_started", {
+        workerId,
+        jobId: job.id,
+        attemptId: attempt.attemptId,
+        recoveryRoute: route,
+      });
+
+      try {
+        const result = await withAttemptLease(deps.leases, attempt.attemptId, () =>
+          reconcileSelfRecoveryAttemptByHash({
+            attempt,
+            recoveryRoute: route,
+            submitter: deps.submitter,
+            attempts: deps.attempts,
+            receipts: deps.receipts,
+            now: () => nowIso,
+          }),
+        );
+        if (result.attempt.status === "CONFIRMED") {
+          await deps.workerRepo.markJobCompleted(job.id);
+          return "CONFIRMED";
+        }
+        if (result.attempt.status === "FAILED") {
+          await deps.workerRepo.markJobCompleted(job.id);
+          return "FAILED";
+        }
+        const nextRunAt = new Date(
+          now.getTime() + computeRetryBackoffMs(job.attemptCount, baseRetryDelayMs),
+        );
+        await deps.workerRepo.scheduleJobRetry(
+          job.id,
+          nextRunAt,
+          result.attempt.lastErrorCode ?? "TX_NOT_FOUND_YET",
+        );
+        return "RESCHEDULED";
+      } catch (error) {
+        const msg = redactSensitiveString(
+          error instanceof Error ? error.message : "Self-recovery reconciliation failed.",
+        );
+        await deps.workerRepo.scheduleJobRetry(
+          job.id,
+          new Date(now.getTime() + computeRetryBackoffMs(job.attemptCount, baseRetryDelayMs)),
+          msg,
+        );
+        return "RESCHEDULED";
+      }
     }
 
     const quote = await deps.quotes.getById(attempt.quoteId);
@@ -302,6 +354,15 @@ export function createReconciliationWorker(deps: ReconciliationWorkerDeps) {
         });
       }
 
+      const orphanedEnqueued =
+        (await deps.workerRepo.enqueueOrphanedSubmittedAttempts?.(30_000, batchSize, now)) ?? 0;
+      if (orphanedEnqueued > 0) {
+        logger.warn("orphaned_attempts_enqueued", {
+          workerId,
+          count: orphanedEnqueued,
+        });
+      }
+
       const jobs = await deps.workerRepo.claimDueJobs(workerId, batchSize, lockTtlMs, now);
       let jobsConfirmed = 0;
       let jobsFailed = 0;
@@ -312,6 +373,23 @@ export function createReconciliationWorker(deps: ReconciliationWorkerDeps) {
         if (outcome === "CONFIRMED") jobsConfirmed += 1;
         else if (outcome === "FAILED") jobsFailed += 1;
         else jobsRescheduled += 1;
+      }
+
+      if (
+        deps.workerRepo.cleanupExpiredOperationalRecords &&
+        now.getTime() - lastMaintenanceAtMs >= maintenanceIntervalMs
+      ) {
+        lastMaintenanceAtMs = now.getTime();
+        const cleaned = await deps.workerRepo.cleanupExpiredOperationalRecords(100, now);
+        const totalCleaned =
+          cleaned.rateLimitBuckets +
+          cleaned.authChallenges +
+          cleaned.authSessions +
+          cleaned.idempotencyRecords +
+          cleaned.attemptLeases;
+        if (totalCleaned > 0) {
+          logger.info("database_maintenance_cleaned", { workerId, ...cleaned });
+        }
       }
 
       lastError = null;

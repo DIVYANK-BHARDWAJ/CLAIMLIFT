@@ -18,6 +18,8 @@ coverage/
 .env.local
 .env.*.local
 !.env.example
+*.7z
+CLAIMLIFT_TEAMMATE_ENV.7z
 
 # Logs
 npm-debug.log*

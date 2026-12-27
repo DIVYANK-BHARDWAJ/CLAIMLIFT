@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { getAllowedOriginsConfig, getCsrfSecret, getKillSwitchConfig } from "@/config/env";
-import { createPostgresRepositories, getPrismaClient } from "@/db";
+import { createPostgresRepositories, ensureActiveDatabaseConnection, getPrismaClient } from "@/db";
 import { createTestnetHorizonClient } from "@/stellar";
 import type { AuthSessionContext } from "./auth";
 import { extractSessionToken, SESSION_COOKIE_NAME } from "./auth-middleware";
@@ -246,8 +246,8 @@ export async function getHealthStatus(options?: {
     if (options.checkDb) {
       databaseOk = await options.checkDb();
     } else {
+      await ensureActiveDatabaseConnection();
       const prisma = getPrismaClient();
-      await prisma.$queryRaw`SELECT 1`;
       pendingJobsCount = await prisma.reconciliationJob.count({
         where: { status: { in: ["PENDING", "LOCKED"] } },
       });
