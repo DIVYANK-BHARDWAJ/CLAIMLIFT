@@ -86,6 +86,12 @@ export function RecoveryWorkspace() {
   const [attempt, setAttempt] = useState<StoredRecoveryAttempt | null>(null);
   const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [selfRecoveryResult, setSelfRecoveryResult] = useState<{
+    readonly route: string;
+    readonly txHash: string;
+    readonly ledgerSequence?: number | null;
+    readonly status: string;
+  } | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
 
   useEffect(() => {
@@ -133,6 +139,124 @@ export function RecoveryWorkspace() {
 
   const countdown = useExpiryCountdown(quote?.expiresAt ?? null);
   const currentStepIndex = attempt ? LIFECYCLE_STEPS.indexOf(attempt.status) : quote ? 0 : -1;
+
+  async function runSelfRecovery() {
+    const accountId = wallet.state.publicKey;
+    if (!accountId) {
+      setError({
+        code: "WALLET_NOT_CONNECTED",
+        message: "Connect your Stellar Testnet wallet before claiming.",
+      });
+      return;
+    }
+    if (!balanceId.trim()) {
+      setError({
+        code: "INVALID_REQUEST",
+        message: "Enter or select a claimable balance ID.",
+      });
+      return;
+    }
+
+    setBusyAction("self");
+    setError(null);
+    setSelfRecoveryResult(null);
+    setQuote(null);
+    setAttempt(null);
+    setReceipt(null);
+
+    try {
+      let activeSession = wallet.authSession;
+      if (!activeSession || activeSession.publicKey !== accountId) {
+        activeSession = await wallet.authenticate();
+      }
+      if (!activeSession) {
+        setError({
+          code: "AUTH_REQUIRED",
+          message: "Authenticate with your Stellar Testnet wallet to claim.",
+        });
+        return;
+      }
+
+      const csrfHeaders = activeSession.csrfToken
+        ? { "x-csrf-token": activeSession.csrfToken }
+        : {};
+
+      const draftRes = await fetch("/api/v1/claims/self-recovery-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...csrfHeaders },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          balanceId: balanceId.trim(),
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      const draftData = (await draftRes.json()) as {
+        attemptId?: string;
+        route?: string;
+        xdr?: string;
+      } & ApiErrorShape;
+      if (!draftRes.ok || !draftData.xdr || !draftData.attemptId) {
+        setError(
+          formatApiError(
+            draftRes.status,
+            draftData,
+            draftRes.headers.get("Retry-After"),
+            "Self-recovery draft failed (if XLM is low, use Request Quote instead).",
+          ),
+        );
+        return;
+      }
+
+      const signed = await wallet.signTransaction({
+        xdr: draftData.xdr,
+        networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+        address: accountId,
+      });
+
+      const subRes = await fetch("/api/v1/claims/self-recovery-submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...csrfHeaders },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          attemptId: draftData.attemptId,
+          balanceId: balanceId.trim(),
+          signedTxXdr: signed.signedTxXdr,
+        }),
+      });
+      const subData = (await subRes.json()) as {
+        route?: string;
+        txHash?: string;
+        ledgerSequence?: number | null;
+        status?: string;
+      } & ApiErrorShape;
+
+      if (!subRes.ok || !subData.txHash) {
+        setError(
+          formatApiError(
+            subRes.status,
+            subData,
+            subRes.headers.get("Retry-After"),
+            "Self-recovery submission failed.",
+          ),
+        );
+        return;
+      }
+
+      setSelfRecoveryResult({
+        route: subData.route ?? draftData.route ?? "SELF_RECOVERY",
+        txHash: subData.txHash,
+        ledgerSequence: subData.ledgerSequence ?? null,
+        status: subData.status ?? "CONFIRMED",
+      });
+    } catch {
+      setError({
+        code: "SELF_RECOVERY_FAILED",
+        message: "Self-recovery signing or submission failed.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function requestQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -468,11 +592,46 @@ export function RecoveryWorkspace() {
                   <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
                 )}
               </span>
-              <span>Request Quote</span>
+              <span>Request Quote (Route C)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void runSelfRecovery()}
+              disabled={busyAction !== null || !wallet.state.connected}
+              className="inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-white/18 bg-white/[0.06] px-5 text-[13.5px] font-medium text-white transition-all duration-200 hover:border-white/35 hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {busyAction === "self" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Self-Claim (Route A/B, 0 Fee)</span>
             </button>
           </form>
         </CardContent>
       </Card>
+
+      {selfRecoveryResult ? (
+        <Alert
+          variant="success"
+          title={`Self-Recovery ${selfRecoveryResult.status} (${selfRecoveryResult.route})`}
+        >
+          <div className="space-y-1 text-xs">
+            <p className="font-mono break-all">Tx Hash: {selfRecoveryResult.txHash}</p>
+            {selfRecoveryResult.ledgerSequence ? (
+              <p>Ledger: #{selfRecoveryResult.ledgerSequence}</p>
+            ) : null}
+            <p>
+              <a
+                href={`/receipts/${selfRecoveryResult.txHash}`}
+                className="underline hover:text-white"
+              >
+                View Verified Public Receipt →
+              </a>
+            </p>
+          </div>
+        </Alert>
+      ) : null}
 
       {error ? (
         <Alert variant="danger" title={`Error (${error.code})`}>
