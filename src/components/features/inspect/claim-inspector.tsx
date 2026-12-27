@@ -199,7 +199,7 @@ export function ClaimInspector() {
     if (!wallet.state.publicKey) {
       setDemoNotice({
         kind: "err",
-        message: "Connect and sign in with your Stellar Testnet wallet first.",
+        message: "Connect your Stellar Testnet wallet first.",
       });
       return;
     }
@@ -207,10 +207,24 @@ export function ClaimInspector() {
     setIsCreatingDemo(true);
     setDemoNotice(null);
     try {
+      let activeSession = wallet.authSession;
+      if (!activeSession) {
+        activeSession = await wallet.authenticate();
+        if (!activeSession) {
+          setDemoNotice({
+            kind: "err",
+            message: "Wallet sign-in was cancelled or failed. Approve the sign-in prompt to mint CLDEMO.",
+          });
+          return;
+        }
+      }
+
       const csrfMatch = document.cookie.match(/(?:^|;\s*)claimlift_csrf=([^;]+)/);
-      const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1] ?? "") : "";
+      const csrfToken =
+        activeSession.csrfToken ?? (csrfMatch ? decodeURIComponent(csrfMatch[1] ?? "") : "");
       const response = await fetch("/api/v1/demo/claim", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
           ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
@@ -232,10 +246,7 @@ export function ClaimInspector() {
         );
         setDemoNotice({
           kind: "err",
-          message:
-            response.status === 401
-              ? "Please complete wallet sign-in first (open Recover or connect & sign in) before requesting a CLDEMO claim."
-              : formatted.message,
+          message: formatted.message,
         });
         return;
       }
