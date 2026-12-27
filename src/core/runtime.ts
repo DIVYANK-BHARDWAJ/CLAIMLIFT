@@ -128,7 +128,7 @@ export function getRecoveryOrchestrator(): RecoveryOrchestrator {
                 expiresAt: new Date(quote.expiresAt),
               });
             },
-            { maxWait: 2000, timeout: 4500 },
+            { maxWait: 5000, timeout: 15000 },
           );
         } catch (error) {
           throw mapDatabaseError(
