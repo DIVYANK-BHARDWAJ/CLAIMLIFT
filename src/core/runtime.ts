@@ -1,9 +1,10 @@
-import { getLedgerFreshnessConfig } from "@/config/env";
+import { getLedgerFreshnessConfig, getServerDatabaseConfig } from "@/config/env";
 import {
   createPostgresProviderCatalog,
   createPostgresProviderInventoryService,
   createPostgresRepositories,
   getPrismaClient,
+  getPrismaGeneration,
   mapDatabaseError,
 } from "@/db";
 import { createTestnetHorizonClient } from "@/stellar";
@@ -15,6 +16,7 @@ import { createEnvTestnetProviderSigner } from "./signer/provider-signer";
 
 const globalForCore = globalThis as typeof globalThis & {
   __claimliftOrchestrator?: RecoveryOrchestrator;
+  __claimliftOrchestratorGen?: number;
 };
 
 /**
@@ -23,8 +25,9 @@ const globalForCore = globalThis as typeof globalThis & {
  * Fails closed when DATABASE_URL is missing or invalid — never falls back to in-memory storage.
  */
 export function getRecoveryOrchestrator(): RecoveryOrchestrator {
-  if (!globalForCore.__claimliftOrchestrator) {
-    const prisma = getPrismaClient();
+  const prisma = getPrismaClient();
+  const currentGen = getPrismaGeneration();
+  if (!globalForCore.__claimliftOrchestrator || globalForCore.__claimliftOrchestratorGen !== currentGen) {
     const repos = createPostgresRepositories(prisma);
     const providerSigner = createEnvTestnetProviderSigner();
     const horizonClient = createTestnetHorizonClient();
@@ -45,62 +48,88 @@ export function getRecoveryOrchestrator(): RecoveryOrchestrator {
       persistenceMode: "POSTGRESQL",
       acceptQuoteAndCreateAttemptTx: repos.acceptQuoteAndCreateAttemptTx,
       createQuoteWithReservationTx: async (quote) => {
+        const dbConfig = getServerDatabaseConfig();
         try {
-          await prisma.$transaction(async (tx) => {
-            const inventory = await tx.providerInventory.findFirst({
-              where: {
-                providerId: quote.providerId,
-                network: "TESTNET",
-                assetCode: "XLM",
-                status: "ACTIVE",
-              },
-            });
-            if (!inventory) {
-              throw new CoreOrchestrationError(
-                "PROVIDER_UNAVAILABLE",
-                "Active provider XLM inventory not found.",
-                { httpStatus: 503, retryable: true },
+          await prisma.$transaction(
+            async (tx) => {
+              await tx.$executeRawUnsafe(
+                `SET LOCAL lock_timeout = '${dbConfig.lockTimeoutMs}ms'`,
               );
-            }
+              await tx.$executeRawUnsafe(
+                `SET LOCAL statement_timeout = '${dbConfig.statementTimeoutMs}ms'`,
+              );
+              const inventory = await tx.providerInventory.findFirst({
+                where: {
+                  providerId: quote.providerId,
+                  network: "TESTNET",
+                  assetCode: "XLM",
+                  status: "ACTIVE",
+                },
+              });
+              if (!inventory) {
+                throw new CoreOrchestrationError(
+                  "PROVIDER_UNAVAILABLE",
+                  "Active provider XLM inventory not found.",
+                  { httpStatus: 503, retryable: true },
+                );
+              }
 
-            await tx.quote.create({
-              data: {
-                id: quote.quoteId,
-                sessionId: quote.sessionId,
-                recipientPublicKey: quote.recipientPublicKey,
-                balanceId: quote.balanceId,
-                assetCode: quote.asset.code,
-                assetIssuer: quote.asset.issuer,
-                providerId: quote.providerId,
-                providerPublicKey: quote.providerPublicKey,
-                policyVersion: quote.policyVersion,
-                network: quote.network,
-                fundingMechanism: quote.breakdown.fundingMechanism,
-                grossClaimAmountStroops: BigInt(quote.breakdown.grossClaimAmountStroops),
-                xlmFundingStroops: BigInt(quote.breakdown.xlmFundingStroops),
-                providerCompensationStroops: BigInt(quote.breakdown.providerCompensationStroops),
-                platformFeeStroops: BigInt(quote.breakdown.platformFeeStroops),
-                estimatedNetworkFeeStroops: BigInt(quote.breakdown.estimatedNetworkFeeStroops),
-                trustlineReserveDeltaStroops: BigInt(quote.breakdown.trustlineReserveDeltaStroops),
-                expectedNetAssetAmountStroops: BigInt(
-                  quote.breakdown.expectedNetAssetAmountStroops,
-                ),
-                expectedRemainingSpendableXlmStroops: BigInt(
-                  quote.breakdown.expectedRemainingSpendableXlmStroops,
-                ),
-                status: quote.status,
-                createdAt: new Date(quote.createdAt),
+              await tx.quote.create({
+                data: {
+                  id: quote.quoteId,
+                  sessionId: quote.sessionId,
+                  recipientPublicKey: quote.recipientPublicKey,
+                  balanceId: quote.balanceId,
+                  assetCode: quote.asset.code,
+                  assetIssuer: quote.asset.issuer,
+                  providerId: quote.providerId,
+                  providerPublicKey: quote.providerPublicKey,
+                  policyVersion: quote.policyVersion,
+                  network: quote.network,
+                  fundingMechanism: quote.breakdown.fundingMechanism,
+                  grossClaimAmountStroops: BigInt(quote.breakdown.grossClaimAmountStroops),
+                  xlmFundingStroops: BigInt(quote.breakdown.xlmFundingStroops),
+                  providerCompensationStroops: BigInt(quote.breakdown.providerCompensationStroops),
+                  platformFeeStroops: BigInt(quote.breakdown.platformFeeStroops),
+                  estimatedNetworkFeeStroops: BigInt(quote.breakdown.estimatedNetworkFeeStroops),
+                  trustlineReserveDeltaStroops: BigInt(
+                    quote.breakdown.trustlineReserveDeltaStroops,
+                  ),
+                  expectedNetAssetAmountStroops: BigInt(
+                    quote.breakdown.expectedNetAssetAmountStroops,
+                  ),
+                  expectedRemainingSpendableXlmStroops: BigInt(
+                    quote.breakdown.expectedRemainingSpendableXlmStroops,
+                  ),
+                  status: quote.status,
+                  createdAt: new Date(quote.createdAt),
+                  expiresAt: new Date(quote.expiresAt),
+                },
+              });
+
+              const assetSupport = await tx.providerAssetSupport.findFirst({
+                where: {
+                  providerId: quote.providerId,
+                  enabled: true,
+                  asset: {
+                    network: "TESTNET",
+                    assetCode: quote.asset.code,
+                    assetIssuer: quote.asset.issuer,
+                  },
+                },
+                select: { id: true },
+              });
+
+              await inventoryService.reserveForQuote(tx, {
+                inventoryId: inventory.id,
+                assetSupportId: assetSupport?.id ?? null,
+                quoteId: quote.quoteId,
+                amountStroops: BigInt(quote.breakdown.xlmFundingStroops),
                 expiresAt: new Date(quote.expiresAt),
-              },
-            });
-
-            await inventoryService.reserveForQuote(tx, {
-              inventoryId: inventory.id,
-              quoteId: quote.quoteId,
-              amountStroops: BigInt(quote.breakdown.xlmFundingStroops),
-              expiresAt: new Date(quote.expiresAt),
-            });
-          });
+              });
+            },
+            { maxWait: 2000, timeout: 4500 },
+          );
         } catch (error) {
           throw mapDatabaseError(
             error,
@@ -127,6 +156,7 @@ export function getRecoveryOrchestrator(): RecoveryOrchestrator {
       },
       onAuditEvent: (ev) => repos.auditLogRepo.record(ev),
     });
+    globalForCore.__claimliftOrchestratorGen = currentGen;
   }
   return globalForCore.__claimliftOrchestrator;
 }

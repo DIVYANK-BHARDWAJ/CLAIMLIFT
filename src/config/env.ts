@@ -40,11 +40,52 @@ export function getPublicNetworkConfig(): PublicNetworkConfig {
 
 export interface ServerDatabaseConfig {
   readonly databaseUrl: string;
+  readonly webPoolLimit: number;
+  readonly workerPoolLimit: number;
+  readonly poolTimeoutSeconds: number;
+  readonly statementTimeoutMs: number;
+  readonly lockTimeoutMs: number;
+  readonly pgbouncer: boolean;
+}
+
+function parsePostgresUrl(raw: string, varName: string): URL {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`${varName} is not a valid PostgreSQL connection URL.`);
+  }
+
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error(`${varName} must use the postgres:// or postgresql:// protocol.`);
+  }
+
+  if (!parsed.hostname) {
+    throw new Error(`${varName} must include a database host.`);
+  }
+
+  return parsed;
+}
+
+function parseBoundedInt(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  name: string,
+): number {
+  if (!raw || raw.trim().length === 0) return fallback;
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+  return parsed;
 }
 
 /**
- * Validates server-side PostgreSQL configuration.
- * Fails closed when DATABASE_URL is missing or malformed; never logs the connection string.
+ * Validates server-side PostgreSQL configuration and pool/timeout budgets.
+ * Fails closed when DATABASE_URL is missing or malformed; never logs connection strings.
  */
 export function getServerDatabaseConfig(): ServerDatabaseConfig {
   const raw = process.env["DATABASE_URL"];
@@ -52,23 +93,57 @@ export function getServerDatabaseConfig(): ServerDatabaseConfig {
     throw new Error("DATABASE_URL is required for PostgreSQL persistence and is not configured.");
   }
 
-  const trimmed = raw.trim();
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error("DATABASE_URL is not a valid PostgreSQL connection URL.");
-  }
+  const parsed = parsePostgresUrl(raw, "DATABASE_URL");
+  const webPoolLimit = parseBoundedInt(
+    process.env["DATABASE_POOL_LIMIT"],
+    5,
+    1,
+    50,
+    "DATABASE_POOL_LIMIT",
+  );
+  const workerPoolLimit = parseBoundedInt(
+    process.env["WORKER_DATABASE_POOL_LIMIT"],
+    3,
+    1,
+    20,
+    "WORKER_DATABASE_POOL_LIMIT",
+  );
+  const poolTimeoutSeconds = parseBoundedInt(
+    process.env["DATABASE_POOL_TIMEOUT_SECONDS"],
+    10,
+    1,
+    60,
+    "DATABASE_POOL_TIMEOUT_SECONDS",
+  );
+  const statementTimeoutMs = parseBoundedInt(
+    process.env["DATABASE_STATEMENT_TIMEOUT_MS"],
+    10_000,
+    1000,
+    60_000,
+    "DATABASE_STATEMENT_TIMEOUT_MS",
+  );
+  const lockTimeoutMs = parseBoundedInt(
+    process.env["DATABASE_LOCK_TIMEOUT_MS"],
+    3_000,
+    500,
+    15_000,
+    "DATABASE_LOCK_TIMEOUT_MS",
+  );
 
-  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
-    throw new Error("DATABASE_URL must use the postgres:// or postgresql:// protocol.");
-  }
+  const rawPgBouncer = process.env["DATABASE_PGBOUNCER"]?.trim().toLowerCase();
+  const pgbouncer =
+    rawPgBouncer === "true" ||
+    (rawPgBouncer !== "false" && parsed.hostname.includes("-pooler."));
 
-  if (!parsed.hostname) {
-    throw new Error("DATABASE_URL must include a database host.");
-  }
-
-  return { databaseUrl: trimmed };
+  return {
+    databaseUrl: parsed.toString(),
+    webPoolLimit,
+    workerPoolLimit,
+    poolTimeoutSeconds,
+    statementTimeoutMs,
+    lockTimeoutMs,
+    pgbouncer,
+  };
 }
 
 export function getAuthDomainConfig(): string {

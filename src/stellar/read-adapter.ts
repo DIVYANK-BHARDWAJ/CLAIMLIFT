@@ -21,6 +21,24 @@ import {
 
 export const DEFAULT_MAX_LEDGER_AGE_SECONDS = 120;
 
+/**
+ * Exact decimal string to integer stroops string (7 decimals, no floating-point).
+ */
+export function decimalToStroopsString(rawAmount: string): string {
+  const trimmed = rawAmount.trim();
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) return "0";
+  const whole = match[1] ?? "0";
+  const frac = (match[2] ?? "").slice(0, 7).padEnd(7, "0");
+  return (BigInt(whole) * 10_000_000n + BigInt(frac)).toString();
+}
+
+export type RecommendedRecoveryRoute =
+  | "DIRECT_CLAIM"
+  | "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+  | "PROVIDER_FUNDED_XLM"
+  | "UNSUPPORTED_OR_BLOCKED";
+
 export interface InspectedClaimItem {
   readonly balanceId: string;
   readonly assetCode: string;
@@ -34,6 +52,7 @@ export interface InspectedClaimItem {
   readonly validFrom: string | null;
   readonly validUntil: string | null;
   readonly eligibility: EligibilityResult | null;
+  readonly recommendedRoute: RecommendedRecoveryRoute;
   readonly unsupportedReason: string | null;
 }
 
@@ -47,6 +66,11 @@ export interface AccountInspectionResponse {
   readonly providerConnected: boolean;
   readonly account: NormalizedAccountSummary;
   readonly claims: readonly InspectedClaimItem[];
+  readonly pagination?: {
+    readonly limit: number;
+    readonly nextCursor: string | null;
+    readonly hasMore: boolean;
+  };
 }
 
 export function checkLedgerFreshness(
@@ -71,6 +95,7 @@ export async function inspectAccountClaims(
     readonly client?: StellarHorizonClient | undefined;
     readonly maxLedgerAgeSeconds?: number | undefined;
     readonly limit?: number | undefined;
+    readonly cursor?: string | undefined;
     readonly resolveProvider?:
       | ((asset: {
           readonly code: string;
@@ -87,11 +112,20 @@ export async function inspectAccountClaims(
   const client = options?.client ?? createTestnetHorizonClient();
   const maxAgeSeconds = options?.maxLedgerAgeSeconds ?? DEFAULT_MAX_LEDGER_AGE_SECONDS;
 
-  const [ledger, rawAccount, rawClaims] = await Promise.all([
+  const limit = Math.max(1, Math.min(options?.limit ?? 25, 100));
+  const [ledger, rawAccount, claimPage] = await Promise.all([
     client.fetchLatestLedger(),
     client.fetchAccount(trimmedAccountId),
-    client.fetchClaimableBalancesForClaimant(trimmedAccountId, options?.limit ?? 20),
+    client.fetchClaimableBalancesPage
+      ? client.fetchClaimableBalancesPage(trimmedAccountId, {
+          cursor: options?.cursor,
+          limit,
+        })
+      : client
+          .fetchClaimableBalancesForClaimant(trimmedAccountId, limit)
+          .then((records) => ({ records, nextCursor: null, hasMore: false })),
   ]);
+  const rawClaims = claimPage.records;
 
   const isLedgerFresh = checkLedgerFreshness(ledger.closedAt, maxAgeSeconds);
   const normalizedAccount = normalizeAccountSummary(trimmedAccountId, rawAccount, ledger);
@@ -134,7 +168,7 @@ export async function inspectAccountClaims(
           providerSnapshot = await options.resolveProvider({
             code: parsed.code,
             issuer: parsed.issuer,
-            amountStroops: String(Math.round(Number(claim.amount) * 1e7)),
+            amountStroops: decimalToStroopsString(claim.amount),
           });
           if (providerSnapshot.available) {
             anyProviderConnected = true;
@@ -155,25 +189,38 @@ export async function inspectAccountClaims(
       });
 
       if ("unsupportedNativeAsset" in normalized) {
+        const isClaimant = claim.claimants.some((c) => c.destination === trimmedAccountId);
+        const canDirectClaim = normalizedAccount.exists && isClaimant;
         return {
           balanceId: claim.id,
           assetCode: "XLM",
           assetIssuer: null,
           isNativeAsset: true,
           rawAmount: normalized.rawAmount,
-          amountStroops: null,
+          amountStroops: decimalToStroopsString(normalized.rawAmount),
           sponsor: claim.sponsor ?? null,
           claimantsCount: claim.claimants.length,
           predicateSummary: "Native XLM claimable balance",
           validFrom: null,
           validUntil: null,
           eligibility: null,
-          unsupportedReason:
-            "Native XLM claimable balances do not require a trustline and fall outside the MVP issued-asset recovery route.",
+          recommendedRoute: canDirectClaim ? "DIRECT_CLAIM" : "UNSUPPORTED_OR_BLOCKED",
+          unsupportedReason: canDirectClaim
+            ? null
+            : "Native XLM claimable balance cannot be claimed directly (account missing or not claimant).",
         };
       }
 
       const eligibility = evaluateRecoveryEligibility(normalized.snapshot);
+      const recommendedRoute: RecommendedRecoveryRoute =
+        eligibility.disposition === "ELIGIBLE"
+          ? "PROVIDER_FUNDED_XLM"
+          : eligibility.reasonCode === "ORDINARY_READY_TO_CLAIM_DIRECTLY"
+            ? "DIRECT_CLAIM"
+            : eligibility.reasonCode === "ORDINARY_SELF_FUNDED_TRUSTLINE_AVAILABLE"
+              ? "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+              : "UNSUPPORTED_OR_BLOCKED";
+
       return {
         balanceId: claim.id,
         assetCode: normalized.assetCode,
@@ -187,6 +234,7 @@ export async function inspectAccountClaims(
         validFrom: normalized.validFrom,
         validUntil: normalized.validUntil,
         eligibility,
+        recommendedRoute,
         unsupportedReason: null,
       };
     }),
@@ -208,6 +256,11 @@ export async function inspectAccountClaims(
     providerConnected,
     account: normalizedAccount,
     claims,
+    pagination: {
+      limit,
+      nextCursor: claimPage.nextCursor,
+      hasMore: claimPage.hasMore,
+    },
   };
 }
 
@@ -272,39 +325,55 @@ export async function inspectSingleClaim(
     isLedgerFresh,
   });
 
-  const claim: InspectedClaimItem =
-    "unsupportedNativeAsset" in normalized
-      ? {
-          balanceId: rawClaim.id,
-          assetCode: "XLM",
-          assetIssuer: null,
-          isNativeAsset: true,
-          rawAmount: normalized.rawAmount,
-          amountStroops: null,
-          sponsor: rawClaim.sponsor ?? null,
-          claimantsCount: rawClaim.claimants.length,
-          predicateSummary: "Native XLM claimable balance",
-          validFrom: null,
-          validUntil: null,
-          eligibility: null,
-          unsupportedReason:
-            "Native XLM claimable balances do not require a trustline and fall outside the MVP issued-asset recovery route.",
-        }
-      : {
-          balanceId: rawClaim.id,
-          assetCode: normalized.assetCode,
-          assetIssuer: normalized.assetIssuer,
-          isNativeAsset: false,
-          rawAmount: normalized.rawAmount,
-          amountStroops: normalized.snapshot.amountStroops,
-          sponsor: normalized.sponsor,
-          claimantsCount: normalized.claimantsCount,
-          predicateSummary: normalized.predicateSummary,
-          validFrom: normalized.validFrom,
-          validUntil: normalized.validUntil,
-          eligibility: evaluateRecoveryEligibility(normalized.snapshot),
-          unsupportedReason: null,
-        };
+  let claim: InspectedClaimItem;
+  if ("unsupportedNativeAsset" in normalized) {
+    const isClaimant = rawClaim.claimants.some((c) => c.destination === trimmedAccountId);
+    const canDirectClaim = normalizedAccount.exists && isClaimant;
+    claim = {
+      balanceId: rawClaim.id,
+      assetCode: "XLM",
+      assetIssuer: null,
+      isNativeAsset: true,
+      rawAmount: normalized.rawAmount,
+      amountStroops: decimalToStroopsString(normalized.rawAmount),
+      sponsor: rawClaim.sponsor ?? null,
+      claimantsCount: rawClaim.claimants.length,
+      predicateSummary: "Native XLM claimable balance",
+      validFrom: null,
+      validUntil: null,
+      eligibility: null,
+      recommendedRoute: canDirectClaim ? "DIRECT_CLAIM" : "UNSUPPORTED_OR_BLOCKED",
+      unsupportedReason: canDirectClaim
+        ? null
+        : "Native XLM claimable balance cannot be claimed directly.",
+    };
+  } else {
+    const eligibility = evaluateRecoveryEligibility(normalized.snapshot);
+    const recommendedRoute: RecommendedRecoveryRoute =
+      eligibility.disposition === "ELIGIBLE"
+        ? "PROVIDER_FUNDED_XLM"
+        : eligibility.reasonCode === "ORDINARY_READY_TO_CLAIM_DIRECTLY"
+          ? "DIRECT_CLAIM"
+          : eligibility.reasonCode === "ORDINARY_SELF_FUNDED_TRUSTLINE_AVAILABLE"
+            ? "SELF_FUNDED_TRUSTLINE_AND_CLAIM"
+            : "UNSUPPORTED_OR_BLOCKED";
+    claim = {
+      balanceId: rawClaim.id,
+      assetCode: normalized.assetCode,
+      assetIssuer: normalized.assetIssuer,
+      isNativeAsset: false,
+      rawAmount: normalized.rawAmount,
+      amountStroops: normalized.snapshot.amountStroops,
+      sponsor: normalized.sponsor,
+      claimantsCount: normalized.claimantsCount,
+      predicateSummary: normalized.predicateSummary,
+      validFrom: normalized.validFrom,
+      validUntil: normalized.validUntil,
+      eligibility,
+      recommendedRoute,
+      unsupportedReason: null,
+    };
+  }
 
   return {
     dataSource: "STELLAR_TESTNET_HORIZON",

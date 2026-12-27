@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model Provider {
@@ -17,6 +18,7 @@ model Provider {
   updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
   inventories     ProviderInventory[]
   quotes          Quote[]
+  assetSupports   ProviderAssetSupport[]
 
   @@index([network, status])
   @@map("providers")
@@ -47,10 +49,11 @@ model ProviderInventory {
 }
 
 model InventoryReservation {
-  id            String    @id
-  inventoryId   String    @map("inventory_id")
-  quoteId       String    @unique @map("quote_id")
-  attemptId     String?   @unique @map("attempt_id")
+  id             String    @id
+  inventoryId    String    @map("inventory_id")
+  assetSupportId String?   @map("asset_support_id")
+  quoteId        String    @unique @map("quote_id")
+  attemptId      String?   @unique @map("attempt_id")
   amountStroops BigInt    @map("amount_stroops")
   status        String    @default("RESERVED")
   expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
@@ -135,6 +138,7 @@ model Quote {
   reservation InventoryReservation?
 
   @@index([recipientPublicKey, status])
+  @@index([status, expiresAt])
   @@index([sessionId])
   @@index([expiresAt])
   @@map("quotes")
@@ -143,7 +147,8 @@ model Quote {
 model Attempt {
   id                     String    @id
   sessionId              String    @map("session_id")
-  quoteId                String    @unique @map("quote_id")
+  quoteId                String?   @unique @map("quote_id")
+  recoveryRoute          String    @default("PROVIDER_FUNDED_XLM") @map("recovery_route")
   recipientPublicKey     String    @map("recipient_public_key")
   balanceId              String    @map("balance_id")
   assetCode              String    @map("asset_code")
@@ -166,7 +171,7 @@ model Attempt {
   confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(3)
   failedAt               DateTime? @map("failed_at") @db.Timestamptz(3)
 
-  quote              Quote               @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  quote              Quote?              @relation(fields: [quoteId], references: [id], onDelete: Restrict)
   events             TransactionEvent[]
   lease              AttemptLease?
   receipt            Receipt?
@@ -174,6 +179,7 @@ model Attempt {
   idempotencyRecords IdempotencyRecord[]
 
   @@index([recipientPublicKey, status])
+  @@index([recipientPublicKey, updatedAt, id])
   @@index([status, updatedAt])
   @@index([sessionId])
   @@map("attempts")
@@ -233,14 +239,15 @@ model TransactionEvent {
 model Receipt {
   id                                String   @id
   attemptId                         String   @unique @map("attempt_id")
-  quoteId                           String   @map("quote_id")
+  quoteId                           String?  @map("quote_id")
+  recoveryRoute                     String   @default("PROVIDER_FUNDED_XLM") @map("recovery_route")
   txHash                            String   @unique @map("tx_hash")
   network                           String   @default("TESTNET")
   balanceId                         String   @map("balance_id")
   assetCode                         String   @map("asset_code")
   assetIssuer                       String   @map("asset_issuer")
   recipientPublicKey                String   @map("recipient_public_key")
-  providerPublicKey                 String   @map("provider_public_key")
+  providerPublicKey                 String?  @map("provider_public_key")
   actualGrossClaimedStroops         BigInt   @map("actual_gross_claimed_stroops")
   actualProviderCompensationStroops BigInt   @map("actual_provider_compensation_stroops")
   actualRecipientNetStroops         BigInt   @map("actual_recipient_net_stroops")
@@ -256,6 +263,7 @@ model Receipt {
 
   @@index([recipientPublicKey])
   @@index([balanceId])
+  @@index([verifiedAt, id])
   @@map("receipts")
 }
 
@@ -336,4 +344,75 @@ model RateLimitBucket {
 
   @@index([resetAt])
   @@map("rate_limit_buckets")
+}
+
+model AssetRegistry {
+  id                        String                 @id
+  network                   String                 @default("TESTNET")
+  assetType                 String                 @map("asset_type")
+  assetCode                 String                 @map("asset_code")
+  assetIssuer               String?                @map("asset_issuer")
+  verificationStatus        String                 @default("UNVERIFIED") @map("verification_status")
+  riskClassification        String                 @default("MEDIUM") @map("risk_classification")
+  supportStatus             String                 @default("UNSUPPORTED_ASSET") @map("support_status")
+  authRequired              Boolean                @default(false) @map("auth_required")
+  authRevocable             Boolean                @default(false) @map("auth_revocable")
+  authClawbackEnabled       Boolean                @default(false) @map("auth_clawback_enabled")
+  pricingSource             String                 @default("NONE") @map("pricing_source")
+  referencePriceInXlmStroops BigInt?               @map("reference_price_in_xlm_stroops")
+  lastVerifiedAt            DateTime?              @map("last_verified_at") @db.Timestamptz(3)
+  createdAt                 DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  providerSupports          ProviderAssetSupport[]
+
+  @@unique([network, assetCode, assetIssuer])
+  @@index([network, supportStatus])
+  @@map("asset_registry")
+}
+
+model ProviderAssetSupport {
+  id                      String        @id
+  providerId              String        @map("provider_id")
+  assetId                 String        @map("asset_id")
+  compensationMode        String        @default("FIXED_STROOPS") @map("compensation_mode")
+  minCompensationStroops  BigInt        @map("min_compensation_stroops")
+  maxExposureStroops      BigInt        @map("max_exposure_stroops")
+  maxSingleFundingStroops BigInt        @default(10000000) @map("max_single_funding_stroops")
+  dailyFundingCapStroops  BigInt        @default(500000000) @map("daily_funding_cap_stroops")
+  dailyFundedStroops      BigInt        @default(0) @map("daily_funded_stroops")
+  dailyWindowStartAt      DateTime      @default(now()) @map("daily_window_start_at") @db.Timestamptz(3)
+  activeExposureStroops   BigInt        @default(0) @map("active_exposure_stroops")
+  trustlineStatus         String        @default("MISSING") @map("trustline_status")
+  trustlineAuthorized     Boolean       @default(false) @map("trustline_authorized")
+  trustlineLimitStroops   BigInt?       @map("trustline_limit_stroops")
+  enabled                 Boolean       @default(false)
+  lastOnChainVerifiedAt   DateTime?     @map("last_on_chain_verified_at") @db.Timestamptz(3)
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  provider Provider      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  asset    AssetRegistry @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, assetId])
+  @@index([providerId, enabled])
+  @@map("provider_asset_supports")
+}
+
+model DemoClaimGrant {
+  id                 String   @id @default(cuid())
+  recipientPublicKey String   @map("recipient_public_key")
+  ipHash             String   @map("ip_hash")
+  network            String   @default("TESTNET")
+  assetCode          String   @map("asset_code")
+  assetIssuer        String   @map("asset_issuer")
+  balanceId          String   @unique @map("balance_id")
+  txHash             String   @unique @map("tx_hash")
+  amountStroops      BigInt   @map("amount_stroops")
+  status             String   @default("CREATED")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([recipientPublicKey, createdAt])
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("demo_claim_grants")
 }

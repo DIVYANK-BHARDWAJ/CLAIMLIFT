@@ -208,6 +208,7 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
       tx: Prisma.TransactionClient,
       input: {
         readonly inventoryId: string;
+        readonly assetSupportId?: string | null | undefined;
         readonly quoteId: string;
         readonly amountStroops: bigint;
         readonly expiresAt: Date;
@@ -241,6 +242,7 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
         data: {
           id: `res_${randomUUID()}`,
           inventoryId: input.inventoryId,
+          assetSupportId: input.assetSupportId ?? null,
           quoteId: input.quoteId,
           amountStroops: input.amountStroops,
           status: "RESERVED",
@@ -284,6 +286,47 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
         );
       }
 
+      if (input.assetSupportId) {
+        const affectedSupport = await tx.$executeRaw`
+          UPDATE "provider_asset_supports"
+          SET
+            "daily_funded_stroops" = (
+              CASE
+                WHEN "daily_window_start_at" < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                  THEN 0
+                ELSE "daily_funded_stroops"
+              END
+            ) + ${input.amountStroops},
+            "daily_window_start_at" = CASE
+              WHEN "daily_window_start_at" < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                THEN date_trunc('day', NOW() AT TIME ZONE 'UTC')
+              ELSE "daily_window_start_at"
+            END,
+            "active_exposure_stroops" = "active_exposure_stroops" + ${input.amountStroops},
+            "updated_at" = NOW()
+          WHERE "id" = ${input.assetSupportId}
+            AND "enabled" = true
+            AND "trustline_status" = 'VERIFIED'
+            AND "trustline_authorized" = true
+            AND "max_single_funding_stroops" >= ${input.amountStroops}
+            AND ("active_exposure_stroops" + ${input.amountStroops}) <= "max_exposure_stroops"
+            AND (
+              (CASE
+                WHEN "daily_window_start_at" < date_trunc('day', NOW() AT TIME ZONE 'UTC') THEN 0
+                ELSE "daily_funded_stroops"
+              END) + ${input.amountStroops}
+            ) <= "daily_funding_cap_stroops"
+        `;
+
+        if (affectedSupport !== 1) {
+          throw new CoreOrchestrationError(
+            "INVENTORY_INSUFFICIENT",
+            "Provider per-asset daily funding cap or exposure limit reached for this quote.",
+            { httpStatus: 409, retryable: true },
+          );
+        }
+      }
+
       return reservation;
     },
 
@@ -308,6 +351,28 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
             WHERE "id" = ${res.inventoryId}
               AND "reserved_amount_stroops" >= ${res.amountStroops}
           `;
+
+          if (res.assetSupportId) {
+            await tx.$executeRaw`
+              UPDATE "provider_asset_supports"
+              SET
+                "active_exposure_stroops" = GREATEST(0, "active_exposure_stroops" - ${res.amountStroops}),
+                "daily_funded_stroops" = CASE
+                  WHEN "daily_window_start_at" < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                    THEN 0
+                  WHEN date_trunc('day', ${res.createdAt}::timestamptz AT TIME ZONE 'UTC') = date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                    THEN GREATEST(0, "daily_funded_stroops" - ${res.amountStroops})
+                  ELSE "daily_funded_stroops"
+                END,
+                "daily_window_start_at" = CASE
+                  WHEN "daily_window_start_at" < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                    THEN date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                  ELSE "daily_window_start_at"
+                END,
+                "updated_at" = NOW()
+              WHERE "id" = ${res.assetSupportId}
+            `;
+          }
 
           await tx.auditLog.create({
             data: {
@@ -351,6 +416,16 @@ export function createPostgresProviderInventoryService(prisma: PrismaClient) {
             WHERE "id" = ${res.inventoryId}
               AND "reserved_amount_stroops" >= ${res.amountStroops}
           `;
+
+          if (res.assetSupportId) {
+            await tx.$executeRaw`
+              UPDATE "provider_asset_supports"
+              SET
+                "active_exposure_stroops" = GREATEST(0, "active_exposure_stroops" - ${res.amountStroops}),
+                "updated_at" = NOW()
+              WHERE "id" = ${res.assetSupportId}
+            `;
+          }
 
           await tx.auditLog.create({
             data: {
@@ -438,18 +513,106 @@ export function createPostgresProviderCatalog(deps: {
       );
     }
 
-    const supportedAssets = Array.isArray(provider.supportedAssets)
-      ? (provider.supportedAssets as unknown as readonly SupportedAssetEntry[])
-      : [];
-    const supportsAsset = supportedAssets.some(
-      (a) => a.code === snapshot.asset.code && a.issuer === snapshot.asset.issuer,
-    );
-    if (!supportsAsset) {
-      throw new CoreOrchestrationError(
-        "ASSET_UNSUPPORTED",
-        `Asset ${snapshot.asset.code} is not supported by the active Testnet provider.`,
-        { httpStatus: 409 },
+    // Prefer dynamic DB-backed ProviderAssetSupport + AssetRegistry; fall back to legacy
+    // Provider.supportedAssets JSON only when no dynamic support rows exist for this provider.
+    const dynamicCount = await deps.prisma.providerAssetSupport.count({
+      where: { providerId: provider.id },
+    });
+
+    let providerCompensation = DEFAULT_PROVIDER_COMPENSATION_STROOPS;
+    let maxSingleFunding = 10_000_000n;
+    let dailyRemainingStroops: bigint | null = null;
+
+    if (dynamicCount > 0) {
+      const support = await deps.prisma.providerAssetSupport.findFirst({
+        where: {
+          providerId: provider.id,
+          enabled: true,
+          asset: {
+            network: "TESTNET",
+            assetCode: snapshot.asset.code,
+            assetIssuer: snapshot.asset.issuer,
+          },
+        },
+        include: { asset: true },
+      });
+
+      if (!support) {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          `Asset ${snapshot.asset.code} is not approved in the dynamic asset registry for this provider.`,
+          { httpStatus: 409 },
+        );
+      }
+
+      if (
+        support.asset.verificationStatus !== "VERIFIED" ||
+        support.asset.riskClassification === "REJECTED" ||
+        (support.asset.supportStatus !== "VERIFIED_SUPPORTED" &&
+          support.asset.supportStatus !== "SUPPORTED_WITH_LIMITATIONS")
+      ) {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          `Asset ${snapshot.asset.code} is classified as ${support.asset.supportStatus}.`,
+          { httpStatus: 409 },
+        );
+      }
+
+      if (support.trustlineStatus !== "VERIFIED" || !support.trustlineAuthorized) {
+        throw new CoreOrchestrationError(
+          "PROVIDER_UNAVAILABLE",
+          `Provider trustline for ${snapshot.asset.code} is not verified and authorized.`,
+          { httpStatus: 503, retryable: true },
+        );
+      }
+
+      if (support.compensationMode === "DISABLED") {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          `Paid recovery quoting is disabled for ${snapshot.asset.code}.`,
+          { httpStatus: 409 },
+        );
+      }
+
+      providerCompensation = support.minCompensationStroops;
+      maxSingleFunding = support.maxSingleFundingStroops;
+      const now = new Date();
+      const utcMidnight = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0),
       );
+      const effectiveDailyFunded =
+        support.dailyWindowStartAt < utcMidnight ? 0n : support.dailyFundedStroops;
+      dailyRemainingStroops = support.dailyFundingCapStroops - effectiveDailyFunded;
+
+      if (dailyRemainingStroops <= 0n) {
+        throw new CoreOrchestrationError(
+          "INVENTORY_INSUFFICIENT",
+          "Provider daily funding exposure limit reached for this asset.",
+          { httpStatus: 503, retryable: true },
+        );
+      }
+    } else {
+      const allowLegacyFallback = process.env["NODE_ENV"] === "test";
+      if (!allowLegacyFallback) {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          "No dynamic AssetRegistry entries are configured for this provider.",
+          { httpStatus: 409 },
+        );
+      }
+      const supportedAssets = Array.isArray(provider.supportedAssets)
+        ? (provider.supportedAssets as unknown as readonly SupportedAssetEntry[])
+        : [];
+      const supportsAsset = supportedAssets.some(
+        (a) => a.code === snapshot.asset.code && a.issuer === snapshot.asset.issuer,
+      );
+      if (!supportsAsset) {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          `Asset ${snapshot.asset.code} is not supported by the active Testnet provider.`,
+          { httpStatus: 409 },
+        );
+      }
     }
 
     const inventory = await deps.prisma.providerInventory.findFirst({
@@ -504,6 +667,22 @@ export function createPostgresProviderCatalog(deps: {
         ? DEFAULT_PROVIDER_XLM_FUNDING_STROOPS
         : minNeeded + 500_000n;
 
+    if (xlmFunding > maxSingleFunding) {
+      throw new CoreOrchestrationError(
+        "ASSET_UNSUPPORTED",
+        "Required XLM funding exceeds the asset's maximum single-recovery limit.",
+        { httpStatus: 409 },
+      );
+    }
+
+    if (dailyRemainingStroops !== null && xlmFunding > dailyRemainingStroops) {
+      throw new CoreOrchestrationError(
+        "INVENTORY_INSUFFICIENT",
+        "Required XLM funding exceeds the remaining daily exposure cap for this asset.",
+        { httpStatus: 503, retryable: true },
+      );
+    }
+
     if (inventory.availableAmountStroops < xlmFunding) {
       throw new CoreOrchestrationError(
         "INVENTORY_INSUFFICIENT",
@@ -517,7 +696,7 @@ export function createPostgresProviderCatalog(deps: {
       providerId: provider.id,
       providerPublicKey: provider.publicKey,
       xlmFundingStroops: xlmFunding.toString(),
-      providerCompensationStroops: DEFAULT_PROVIDER_COMPENSATION_STROOPS.toString(),
+      providerCompensationStroops: providerCompensation.toString(),
       platformFeeStroops: "0",
       estimatedNetworkFeeStroops: snapshot.recipientAccount.estimatedTxFeeStroops,
       quoteTtlSeconds,

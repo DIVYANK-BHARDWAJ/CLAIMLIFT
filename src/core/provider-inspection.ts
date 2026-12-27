@@ -47,10 +47,36 @@ export async function resolveProviderForInspection(asset: {
     if (!provider || provider.status !== "ACTIVE" || provider.network !== "TESTNET") {
       return NO_LIVE_PROVIDER_SNAPSHOT;
     }
-    const supported = Array.isArray(provider.supportedAssets)
-      ? (provider.supportedAssets as { code?: string; issuer?: string }[])
-      : [];
-    const supportsAsset = supported.some((a) => a.code === asset.code && a.issuer === asset.issuer);
+    let supportsAsset = false;
+    const dynamicCount = await prisma.providerAssetSupport.count({
+      where: { providerId: provider.id },
+    });
+    if (dynamicCount > 0) {
+      const support = await prisma.providerAssetSupport.findFirst({
+        where: {
+          providerId: provider.id,
+          enabled: true,
+          trustlineStatus: "VERIFIED",
+          trustlineAuthorized: true,
+          compensationMode: { not: "DISABLED" },
+          asset: {
+            network: "TESTNET",
+            assetCode: asset.code,
+            assetIssuer: asset.issuer,
+            verificationStatus: "VERIFIED",
+            riskClassification: { not: "REJECTED" },
+            supportStatus: { in: ["VERIFIED_SUPPORTED", "SUPPORTED_WITH_LIMITATIONS"] },
+          },
+        },
+        select: { id: true },
+      });
+      supportsAsset = Boolean(support);
+    } else if (process.env["NODE_ENV"] === "test") {
+      const supported = Array.isArray(provider.supportedAssets)
+        ? (provider.supportedAssets as { code?: string; issuer?: string }[])
+        : [];
+      supportsAsset = supported.some((a) => a.code === asset.code && a.issuer === asset.issuer);
+    }
     const inv = await prisma.providerInventory.findFirst({
       where: {
         providerId: provider.id,

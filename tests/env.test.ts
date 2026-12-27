@@ -6,6 +6,12 @@ import {
   STELLAR_TESTNET_PASSPHRASE,
 } from "@/config/env";
 import { truncateMiddle } from "@/lib/utils";
+import {
+  buildPooledDatabaseUrl,
+  disconnectPrismaClient,
+  ensureActiveDatabaseConnection,
+  getConnectionPoolConfig,
+} from "@/db";
 
 const originalEnv = { ...process.env };
 
@@ -61,8 +67,43 @@ describe("getServerDatabaseConfig", () => {
     expect(() => getServerDatabaseConfig()).toThrow(/postgres/i);
   });
 
-  it("accepts a valid postgresql URL", () => {
-    process.env["DATABASE_URL"] = "postgresql://postgres:postgres@localhost:5432/claimlift_test";
-    expect(getServerDatabaseConfig().databaseUrl).toContain("postgresql://");
+  it("configures explicit web and worker pool budgets and auto-enables pgbouncer for Neon -pooler hosts", () => {
+    process.env["DATABASE_URL"] =
+      "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require";
+    process.env["DATABASE_POOL_LIMIT"] = "6";
+    process.env["WORKER_DATABASE_POOL_LIMIT"] = "2";
+    process.env["DATABASE_POOL_TIMEOUT_SECONDS"] = "12";
+
+    const web = getConnectionPoolConfig("WEB");
+    const worker = getConnectionPoolConfig("WORKER");
+    expect(web.connectionLimit).toBe(6);
+    expect(worker.connectionLimit).toBe(2);
+    expect(web.poolTimeoutSeconds).toBe(12);
+    expect(web.pgbouncer).toBe(true);
+
+    const built = buildPooledDatabaseUrl(process.env["DATABASE_URL"], "WEB");
+    expect(built.url).toContain("connection_limit=6");
+    expect(built.url).toContain("pool_timeout=12");
+    expect(built.url).toContain("pgbouncer=true");
+  });
+
+  it("fails closed when the authoritative database is unreachable (no automatic failover to empty backup)", async () => {
+    const prevDb = process.env["DATABASE_URL"];
+
+    await disconnectPrismaClient();
+    process.env["DATABASE_URL"] = "postgresql://postgres:postgres@127.0.0.1:59999/dead_primary";
+
+    try {
+      await expect(ensureActiveDatabaseConnection("WEB")).rejects.toMatchObject({
+        code: "DATABASE_UNAVAILABLE",
+        httpStatus: 503,
+        retryable: true,
+        retryAfterSeconds: 5,
+      });
+    } finally {
+      await disconnectPrismaClient();
+      if (prevDb !== undefined) process.env["DATABASE_URL"] = prevDb;
+      else delete process.env["DATABASE_URL"];
+    }
   });
 });

@@ -11,16 +11,22 @@ export { isStellarAdapterError, StellarAdapterError, type StellarAdapterErrorCod
 export {
   buildCanonicalRecoveryTransaction,
   buildRecoveryTxParamsFromQuote,
+  buildSelfRecoveryTransaction,
   stroopsToStellarDecimal,
   type BuiltRecoveryTransaction,
+  type BuiltSelfRecoveryTransaction,
   type DecodedRecoveryOperationSummary,
   type RecoveryTxParams,
+  type SelfRecoveryTxParams,
 } from "./tx-builder";
 
 export {
   assertTransactionSignedBy,
+  decodeTestnetTransaction,
   verifyCanonicalRecoveryTransaction,
+  verifySelfRecoveryTransaction,
   type ExpectedRecoveryTerms,
+  type ExpectedSelfRecoveryTerms,
   type VerifiedRecoveryTransaction,
 } from "./tx-verifier";
 
@@ -71,6 +77,7 @@ export {
 
 export {
   checkLedgerFreshness,
+  decimalToStroopsString,
   DEFAULT_MAX_LEDGER_AGE_SECONDS,
   inspectAccountClaims,
   inspectSingleClaim,

@@ -14,18 +14,29 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const status = request.nextUrl.searchParams.get("status")?.trim() || undefined;
+  const cursor = request.nextUrl.searchParams.get("cursor")?.trim() || undefined;
+  const rawLimit = request.nextUrl.searchParams.get("limit")?.trim();
+  const parsedLimit = rawLimit ? Number(rawLimit) : 25;
+  const limit = Number.isInteger(parsedLimit) && parsedLimit >= 1 ? Math.min(100, parsedLimit) : 25;
   try {
     const session = await requireRecipientAuth(request);
     await enforceRateLimit(request, { category: "ATTEMPT_MUTATION", session });
-    const attempts = await getRecoveryOrchestrator().listAttempts({
+    const page = await getRecoveryOrchestrator().listAttemptsPaginated({
       recipientPublicKey: session.publicKey,
       sessionId: session.sessionId,
       status,
+      cursor,
+      limit,
     });
     return NextResponse.json(
       {
         persistenceMode: "POSTGRESQL",
-        attempts,
+        attempts: page.items,
+        pagination: {
+          limit: page.limit,
+          nextCursor: page.nextCursor,
+          hasMore: page.hasMore,
+        },
       },
       { status: 200 },
     );

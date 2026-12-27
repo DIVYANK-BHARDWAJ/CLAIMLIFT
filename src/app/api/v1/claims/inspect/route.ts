@@ -6,7 +6,7 @@ import { mapInspectionErrorToResponse } from "../error-response";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_KEYS = new Set(["accountId", "balanceId"]);
+const ALLOWED_KEYS = new Set(["accountId", "balanceId", "cursor", "limit"]);
 
 export async function POST(request: NextRequest) {
   try {
@@ -88,6 +88,12 @@ export async function POST(request: NextRequest) {
   }
 
   const balanceId = typeof rawBalanceId === "string" ? rawBalanceId.trim() : "";
+  const cursor = typeof record["cursor"] === "string" ? record["cursor"].trim() || undefined : undefined;
+  const rawLimit = record["limit"];
+  const limit =
+    typeof rawLimit === "number" && Number.isInteger(rawLimit) && rawLimit >= 1
+      ? Math.min(100, rawLimit)
+      : undefined;
 
   try {
     if (balanceId.length > 0) {
@@ -95,6 +101,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(result, { status: 200 });
     }
     const result = await inspectAccountClaims(accountId, {
+      cursor,
+      limit,
       resolveProvider: resolveProviderForInspection,
       checkProviderConnected: isLiveProviderConnected,
     });

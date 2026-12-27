@@ -142,11 +142,13 @@ export async function verifyPreSignConditions(
   let ledger;
   let rawAccount;
   let rawClaim;
+  let rawProviderAccount;
   try {
-    [ledger, rawAccount, rawClaim] = await Promise.all([
+    [ledger, rawAccount, rawClaim, rawProviderAccount] = await Promise.all([
       deps.horizonClient.fetchLatestLedger(),
       deps.horizonClient.fetchAccount(attempt.recipientPublicKey),
       deps.horizonClient.fetchClaimableBalanceById(attempt.balanceId),
+      deps.horizonClient.fetchAccount(quote.providerPublicKey).catch(() => null),
     ]);
   } catch (err) {
     throw new CoreOrchestrationError(
@@ -252,6 +254,19 @@ export async function verifyPreSignConditions(
     );
   }
 
+  if (rawProviderAccount && rawProviderAccount.id === quote.providerPublicKey) {
+    const providerTrustline = rawProviderAccount.balances.find(
+      (b) => b.asset_code === quote.asset.code && b.asset_issuer === quote.asset.issuer,
+    );
+    if (!providerTrustline || providerTrustline.is_authorized === false) {
+      throw new CoreOrchestrationError(
+        "PROVIDER_RECHECK_FAILED",
+        "Provider no longer holds an authorized on-chain trustline for the quoted asset.",
+        { httpStatus: 409 },
+      );
+    }
+  }
+
   // 15-17. Database provider, inventory, and reservation recheck
   if (deps.prisma) {
     const provider = await deps.prisma.provider.findUnique({
@@ -263,6 +278,35 @@ export async function verifyPreSignConditions(
         "Recovery provider is no longer active.",
         { httpStatus: 503 },
       );
+    }
+
+    const dynamicSupportCount = await deps.prisma.providerAssetSupport.count({
+      where: { providerId: provider.id },
+    });
+    if (dynamicSupportCount > 0) {
+      const activeSupport = await deps.prisma.providerAssetSupport.findFirst({
+        where: {
+          providerId: provider.id,
+          enabled: true,
+          trustlineStatus: "VERIFIED",
+          trustlineAuthorized: true,
+          asset: {
+            network: "TESTNET",
+            assetCode: quote.asset.code,
+            assetIssuer: quote.asset.issuer,
+            verificationStatus: "VERIFIED",
+            riskClassification: { not: "REJECTED" },
+          },
+        },
+        select: { id: true },
+      });
+      if (!activeSupport) {
+        throw new CoreOrchestrationError(
+          "ASSET_UNSUPPORTED",
+          "Quoted asset is no longer enabled in ProviderAssetSupport.",
+          { httpStatus: 409 },
+        );
+      }
     }
 
     const reservation = await deps.prisma.inventoryReservation.findUnique({

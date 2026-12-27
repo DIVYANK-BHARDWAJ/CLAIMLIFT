@@ -277,3 +277,119 @@ export function buildRecoveryTxParamsFromQuote(
     maxTimeUnix,
   };
 }
+
+export interface SelfRecoveryTxParams {
+  readonly networkPassphrase?: string | undefined;
+  readonly recipientPublicKey: string;
+  readonly recipientSequence: string;
+  readonly balanceId: string;
+  readonly assetCode: string;
+  readonly assetIssuer: string | null;
+  readonly isNativeAsset: boolean;
+  readonly includeTrustline: boolean;
+  readonly baseFeeStroops?: string | undefined;
+  readonly timeoutSeconds?: number | undefined;
+}
+
+export interface BuiltSelfRecoveryTransaction {
+  readonly route: "DIRECT_CLAIM" | "SELF_FUNDED_TRUSTLINE_AND_CLAIM";
+  readonly xdr: string;
+  readonly txHashHex: string;
+  readonly networkPassphrase: string;
+  readonly sourceAccount: string;
+  readonly feeStroops: string;
+  readonly operations: readonly {
+    readonly index: number;
+    readonly type: "CHANGE_TRUST" | "CLAIM_CLAIMABLE_BALANCE";
+    readonly source: string;
+    readonly summary: string;
+  }[];
+}
+
+/**
+ * Builds Route A (Direct Claim, 1 op) or Route B (Self-Funded Trustline + Claim, 2 ops)
+ * signed solely by the recipient with zero provider fees. Strictly Stellar Testnet only.
+ */
+export function buildSelfRecoveryTransaction(
+  params: SelfRecoveryTxParams,
+): BuiltSelfRecoveryTransaction {
+  const networkPassphrase = params.networkPassphrase ?? TESTNET_PASSPHRASE;
+  if (networkPassphrase !== TESTNET_PASSPHRASE) {
+    throw new StellarAdapterError(
+      "UNSUPPORTED_NETWORK",
+      "Self-recovery transactions may only be constructed for Stellar Testnet.",
+    );
+  }
+  if (!StrKey.isValidEd25519PublicKey(params.recipientPublicKey)) {
+    throw new StellarAdapterError("INVALID_PUBLIC_KEY", "Invalid recipient public key.");
+  }
+  if (!/^\d+$/.test(params.recipientSequence)) {
+    throw new StellarAdapterError("TX_BUILD_ERROR", "Invalid recipient sequence number.");
+  }
+  if (!/^[0-9a-fA-F]{8,128}$/.test(params.balanceId)) {
+    throw new StellarAdapterError("INVALID_BALANCE_ID", "Invalid claimable balance ID.");
+  }
+  if (params.includeTrustline && params.isNativeAsset) {
+    throw new StellarAdapterError(
+      "TX_BUILD_ERROR",
+      "Native XLM does not require a trustline.",
+    );
+  }
+  if (!params.isNativeAsset && (!params.assetIssuer || !StrKey.isValidEd25519PublicKey(params.assetIssuer))) {
+    throw new StellarAdapterError("INVALID_PUBLIC_KEY", "Invalid asset issuer public key.");
+  }
+
+  const baseFee = params.baseFeeStroops ?? String(BASE_FEE);
+  const recipientAccount = new Account(params.recipientPublicKey, params.recipientSequence);
+  const builder = new TransactionBuilder(recipientAccount, {
+    fee: baseFee,
+    networkPassphrase,
+  });
+
+  const operations: {
+    readonly index: number;
+    readonly type: "CHANGE_TRUST" | "CLAIM_CLAIMABLE_BALANCE";
+    readonly source: string;
+    readonly summary: string;
+  }[] = [];
+
+  if (params.includeTrustline && !params.isNativeAsset && params.assetIssuer) {
+    const asset = new Asset(params.assetCode, params.assetIssuer);
+    builder.addOperation(
+      Operation.changeTrust({
+        asset,
+        source: params.recipientPublicKey,
+      }),
+    );
+    operations.push({
+      index: operations.length,
+      type: "CHANGE_TRUST",
+      source: params.recipientPublicKey,
+      summary: `Establish ${params.assetCode} trustline on recipient account`,
+    });
+  }
+
+  builder.addOperation(
+    Operation.claimClaimableBalance({
+      balanceId: params.balanceId,
+      source: params.recipientPublicKey,
+    }),
+  );
+  operations.push({
+    index: operations.length,
+    type: "CLAIM_CLAIMABLE_BALANCE",
+    source: params.recipientPublicKey,
+    summary: `Claim ${params.assetCode} claimable balance`,
+  });
+
+  const tx = builder.setTimeout(params.timeoutSeconds ?? 300).build();
+  return {
+    route: params.includeTrustline ? "SELF_FUNDED_TRUSTLINE_AND_CLAIM" : "DIRECT_CLAIM",
+    xdr: tx.toXDR(),
+    txHashHex: Buffer.from(tx.hash()).toString("hex"),
+    networkPassphrase,
+    sourceAccount: params.recipientPublicKey,
+    feeStroops: tx.fee,
+    operations,
+  };
+}

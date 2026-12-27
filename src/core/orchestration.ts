@@ -178,13 +178,33 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       return items.filter((a) => a.status === filter.status);
     },
 
-    async getSummary() {
-      const [attempts, receipts] = await Promise.all([
-        deps.attempts.listAll(),
-        deps.receipts.listAll(),
-      ]);
+    async listAttemptsPaginated(filter: {
+      readonly recipientPublicKey: string;
+      readonly sessionId?: string | undefined;
+      readonly status?: string | undefined;
+      readonly cursor?: string | undefined;
+      readonly limit?: number | undefined;
+    }) {
+      if (deps.attempts.listByRecipientPage) {
+        return deps.attempts.listByRecipientPage(filter.recipientPublicKey, {
+          sessionId: filter.sessionId,
+          status: filter.status,
+          cursor: filter.cursor,
+          limit: filter.limit,
+        });
+      }
+      const all = await this.listAttempts(filter);
+      const limit = Math.min(100, Math.max(1, filter.limit ?? 25));
+      return {
+        items: all.slice(0, limit),
+        nextCursor: null,
+        hasMore: false,
+        limit,
+      };
+    },
 
-      const pendingStatuses = new Set([
+    async getSummary() {
+      const pendingStatuses = [
         "CREATED",
         "ELIGIBILITY_CHECKED",
         "QUOTED",
@@ -194,16 +214,44 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
         "PROVIDER_SIGNED",
         "SUBMITTED",
         "UNKNOWN",
+      ];
+      const failedOrExpiredStatuses = ["FAILED", "REJECTED", "EXPIRED", "CANCELLED"];
+
+      if (deps.attempts.getSummaryStats && deps.receipts.countAll) {
+        const [stats, recentAttempts, verifiedReceipts] = await Promise.all([
+          deps.attempts.getSummaryStats(),
+          deps.attempts.listAll(),
+          deps.receipts.countAll(),
+        ]);
+        let pendingAttempts = 0;
+        let failedOrExpiredAttempts = 0;
+        for (const s of pendingStatuses) pendingAttempts += stats.statusCounts[s] ?? 0;
+        for (const s of failedOrExpiredStatuses) failedOrExpiredAttempts += stats.statusCounts[s] ?? 0;
+        return {
+          persistenceMode: deps.persistenceMode ?? ("EPHEMERAL_IN_MEMORY_DEV" as const),
+          totalAttempts: stats.totalAttempts,
+          confirmedRecoveries: stats.statusCounts["CONFIRMED"] ?? 0,
+          pendingAttempts,
+          failedOrExpiredAttempts,
+          verifiedReceipts,
+          recentAttempts: recentAttempts.slice(0, 5),
+        };
+      }
+
+      const [attempts, receipts] = await Promise.all([
+        deps.attempts.listAll(),
+        deps.receipts.listAll(),
       ]);
-      const failedOrExpiredStatuses = new Set(["FAILED", "REJECTED", "EXPIRED", "CANCELLED"]);
+
+      const pendingSet = new Set(pendingStatuses);
+      const failedSet = new Set(failedOrExpiredStatuses);
 
       return {
         persistenceMode: deps.persistenceMode ?? ("EPHEMERAL_IN_MEMORY_DEV" as const),
         totalAttempts: attempts.length,
         confirmedRecoveries: attempts.filter((a) => a.status === "CONFIRMED").length,
-        pendingAttempts: attempts.filter((a) => pendingStatuses.has(a.status)).length,
-        failedOrExpiredAttempts: attempts.filter((a) => failedOrExpiredStatuses.has(a.status))
-          .length,
+        pendingAttempts: attempts.filter((a) => pendingSet.has(a.status)).length,
+        failedOrExpiredAttempts: attempts.filter((a) => failedSet.has(a.status)).length,
         verifiedReceipts: receipts.filter((r) => r.verificationStatus === "VERIFIED").length,
         recentAttempts: attempts.slice(0, 5),
       };
