@@ -9,8 +9,10 @@ import type { ProviderSignerPort } from "@/core/ports";
  */
 export function createEnvTestnetProviderSigner(): ProviderSignerPort {
   function loadKeypair(): Keypair {
-    const secret = process.env["PROVIDER_SIGNER_SECRET_KEY"];
-    if (!secret || secret.trim().length === 0) {
+    const secret = process.env["PROVIDER_SIGNER_SECRET_KEY"]
+      ?.trim()
+      .replace(/^["']|["']$/g, "");
+    if (!secret || secret.length === 0) {
       throw new CoreOrchestrationError(
         "PROVIDER_SIGNER_UNCONFIGURED",
         "Server-side provider signer is not configured (PROVIDER_SIGNER_SECRET_KEY is unset).",
@@ -19,7 +21,7 @@ export function createEnvTestnetProviderSigner(): ProviderSignerPort {
     }
 
     try {
-      return Keypair.fromSecret(secret.trim());
+      return Keypair.fromSecret(secret);
     } catch (error) {
       throw new CoreOrchestrationError(
         "PROVIDER_SIGNER_UNCONFIGURED",

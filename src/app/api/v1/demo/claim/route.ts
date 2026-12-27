@@ -171,8 +171,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const demoIssuerSecret = process.env["DEMO_ISSUER_SECRET_KEY"]?.trim();
-    const demoAssetCode = (process.env["DEMO_ASSET_CODE"] ?? "CLDEMO").trim();
+    const rawDemoIssuerSecret = process.env["DEMO_ISSUER_SECRET_KEY"];
+    const demoIssuerSecret = rawDemoIssuerSecret?.trim().replace(/^["']|["']$/g, "");
+    const demoAssetCode = (process.env["DEMO_ASSET_CODE"] ?? "CLDEMO")
+      .trim()
+      .replace(/^["']|["']$/g, "");
     if (!demoIssuerSecret) {
       throw new CoreOrchestrationError(
         "PROVIDER_UNAVAILABLE",
@@ -181,7 +184,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const issuerKp = Keypair.fromSecret(demoIssuerSecret);
+    let issuerKp: Keypair;
+    try {
+      issuerKp = Keypair.fromSecret(demoIssuerSecret);
+    } catch {
+      throw new CoreOrchestrationError(
+        "PROVIDER_UNAVAILABLE",
+        "DEMO_ISSUER_SECRET_KEY is malformed (check for quotes or whitespace in environment variables).",
+        { httpStatus: 503, retryable: false },
+      );
+    }
     const ipHash = createHash("sha256").update(extractClientIp(request)).digest("hex").slice(0, 24);
     const store = createPrismaDemoReservationStore();
 
