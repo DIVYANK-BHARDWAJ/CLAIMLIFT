@@ -5,7 +5,7 @@ import { Badge, type BadgeVariant } from "@/components/ui";
 import { getRecoveryOrchestrator } from "@/core";
 import type { AttemptStatus } from "@/domain";
 import { getLiveSystemStatus, type ServiceHealthState } from "@/lib/system-status";
-import { truncateMiddle } from "@/lib/utils";
+import { isSafeTxHash, truncateMiddle } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -134,7 +134,7 @@ export default async function HomePage() {
                       </div>
                       <div className="flex items-center gap-4">
                         <span className="font-mono text-ink-muted">{attempt.asset.code}</span>
-                        {attempt.expectedTxHash ? (
+                        {isSafeTxHash(attempt.expectedTxHash) ? (
                           <Link
                             href={`/receipts/${attempt.expectedTxHash}`}
                             className="text-brand hover:text-purple-300"

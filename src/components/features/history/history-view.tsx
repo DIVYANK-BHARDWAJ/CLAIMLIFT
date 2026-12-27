@@ -7,7 +7,7 @@ import { Alert, Badge, Button, type BadgeVariant } from "@/components/ui";
 import type { StoredRecoveryAttempt } from "@/core";
 import type { AttemptStatus } from "@/domain";
 import { formatApiError } from "@/lib/api-error";
-import { truncateMiddle } from "@/lib/utils";
+import { isSafeTxHash, truncateMiddle } from "@/lib/utils";
 
 const STATUS_FILTERS: readonly (AttemptStatus | "ALL")[] = [
   "ALL",
@@ -212,7 +212,7 @@ export function HistoryView() {
 
               <div className="flex shrink-0 items-center gap-4">
                 <span className="font-mono text-[11px] text-ink-muted">{attempt.updatedAt}</span>
-                {attempt.expectedTxHash ? (
+                {isSafeTxHash(attempt.expectedTxHash) ? (
                   <Link
                     href={`/receipts/${attempt.expectedTxHash}`}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/[0.14] px-4 text-xs font-medium text-ink transition-colors hover:border-white/30 hover:bg-white/[0.05]"
