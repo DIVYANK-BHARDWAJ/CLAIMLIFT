@@ -64,9 +64,25 @@ function ClaimCard({ claim }: { claim: InspectedClaimItem }) {
                 {eligibility ? eligibility.disposition : "UNSUPPORTED"}
               </Badge>
             </div>
-            <p className="font-mono text-[11.5px] text-ink-muted" title={claim.balanceId}>
-              Balance ID: {truncateMiddle(claim.balanceId, 10, 10)}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-mono text-[11.5px] text-ink-muted" title={claim.balanceId}>
+                Balance ID: {truncateMiddle(claim.balanceId, 10, 10)}
+              </p>
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard?.writeText(claim.balanceId)}
+                className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-ink-secondary transition hover:border-white/25 hover:text-white"
+              >
+                Copy ID
+              </button>
+              <Link
+                href={`/recover?balanceId=${encodeURIComponent(claim.balanceId)}`}
+                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-white transition hover:border-white/35"
+              >
+                Recover
+                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
           {claim.amountStroops ? (
             <span className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1 font-mono text-[11px] text-ink-secondary tabular-nums">

@@ -75,11 +75,61 @@ interface ApiErrorShape {
 export function RecoveryWorkspace() {
   const wallet = useWallet();
   const [balanceId, setBalanceId] = useState("");
+  const [discoveredClaims, setDiscoveredClaims] = useState<
+    readonly {
+      readonly balanceId: string;
+      readonly assetCode: string;
+      readonly rawAmount: string;
+    }[]
+  >([]);
   const [quote, setQuote] = useState<StoredRecoveryQuote | null>(null);
   const [attempt, setAttempt] = useState<StoredRecoveryAttempt | null>(null);
   const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const paramBalanceId = params.get("balanceId")?.trim();
+    if (paramBalanceId) {
+      void Promise.resolve().then(() => {
+        if (active) setBalanceId(paramBalanceId);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const pk = wallet.state.publicKey;
+    if (!pk) {
+      return;
+    }
+    let active = true;
+    fetch(`/api/v1/claims?accountId=${encodeURIComponent(pk)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            claims?: readonly { balanceId: string; assetCode: string; rawAmount: string }[];
+          } | null,
+        ) => {
+          if (!active || !data?.claims) return;
+          setDiscoveredClaims(data.claims);
+          if (data.claims.length > 0) {
+            setBalanceId((prev) => (prev.trim() ? prev : data.claims![0]!.balanceId));
+          }
+        },
+      )
+      .catch(() => {
+        // Ignore auto-discovery background errors
+      });
+    return () => {
+      active = false;
+    };
+  }, [wallet.state.publicKey]);
 
   const countdown = useExpiryCountdown(quote?.expiresAt ?? null);
   const currentStepIndex = attempt ? LIFECYCLE_STEPS.indexOf(attempt.status) : quote ? 0 : -1;
@@ -375,7 +425,26 @@ export function RecoveryWorkspace() {
             and policy expiry.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {discoveredClaims.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-ink-muted">Discovered claims:</span>
+              {discoveredClaims.map((c) => (
+                <button
+                  key={c.balanceId}
+                  type="button"
+                  onClick={() => setBalanceId(c.balanceId)}
+                  className={`rounded-full border px-3 py-1 font-mono text-[11px] transition ${
+                    balanceId === c.balanceId
+                      ? "border-[#9b6df6] bg-[#9b6df6]/20 text-white"
+                      : "border-white/12 bg-white/[0.03] text-ink-secondary hover:border-white/30 hover:text-white"
+                  }`}
+                >
+                  {c.rawAmount} {c.assetCode} ({truncateMiddle(c.balanceId, 6, 6)})
+                </button>
+              ))}
+            </div>
+          ) : null}
           <form onSubmit={requestQuote} className="flex flex-col gap-3 sm:flex-row">
             <input
               type="text"
