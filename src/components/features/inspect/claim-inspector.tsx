@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -25,6 +26,7 @@ import type { RecoveryDisposition } from "@/domain";
 import { formatApiError } from "@/lib/api-error";
 import { stroopsToDecimal } from "@/lib/format-stroops";
 import { truncateMiddle } from "@/lib/utils";
+import { useWallet } from "@/lib/wallet";
 import type { AccountInspectionResponse, InspectedClaimItem } from "@/stellar";
 
 const DISPOSITION_BADGE_VARIANT: Readonly<Record<RecoveryDisposition, BadgeVariant>> = {
@@ -166,12 +168,93 @@ function ClaimCard({ claim }: { claim: InspectedClaimItem }) {
 }
 
 export function ClaimInspector() {
+  const wallet = useWallet();
   const [accountId, setAccountId] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isCreatingDemo, setIsCreatingDemo] = useState(false);
+  const [demoNotice, setDemoNotice] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
   const [error, setError] = useState<{ code: string; message: string; retryable: boolean } | null>(
     null,
   );
   const [result, setResult] = useState<AccountInspectionResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (wallet.state.publicKey && !accountId) {
+      const pk = wallet.state.publicKey;
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setAccountId(pk);
+        void runInspection(pk);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // Auto-discover claims when wallet connects
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallet.state.publicKey]);
+
+  async function handleCreateDemoClaim() {
+    if (!wallet.state.publicKey) {
+      setDemoNotice({
+        kind: "err",
+        message: "Connect and sign in with your Stellar Testnet wallet first.",
+      });
+      return;
+    }
+
+    setIsCreatingDemo(true);
+    setDemoNotice(null);
+    try {
+      const csrfMatch = document.cookie.match(/(?:^|;\s*)claimlift_csrf=([^;]+)/);
+      const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1] ?? "") : "";
+      const response = await fetch("/api/v1/demo/claim", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      const payload = (await response.json()) as {
+        balanceId?: string;
+        assetCode?: string;
+        amount?: string;
+      } & ApiErrorPayload;
+
+      if (!response.ok) {
+        const formatted = formatApiError(
+          response.status,
+          payload,
+          response.headers.get("Retry-After"),
+          "Failed to create CLDEMO claimable balance.",
+        );
+        setDemoNotice({
+          kind: "err",
+          message:
+            response.status === 401
+              ? "Please complete wallet sign-in first (open Recover or connect & sign in) before requesting a CLDEMO claim."
+              : formatted.message,
+        });
+        return;
+      }
+
+      setDemoNotice({
+        kind: "ok",
+        message: `Created ${payload.amount ?? "100"} ${payload.assetCode ?? "CLDEMO"} demo claim (${payload.balanceId?.slice(0, 12) ?? ""}...). Refreshing claims...`,
+      });
+      setAccountId(wallet.state.publicKey);
+      await runInspection(wallet.state.publicKey);
+    } catch {
+      setDemoNotice({
+        kind: "err",
+        message: "Network error while requesting Testnet CLDEMO claim.",
+      });
+    } finally {
+      setIsCreatingDemo(false);
+    }
+  }
 
   async function runInspection(targetAccountId: string) {
     const trimmed = targetAccountId.trim();
@@ -442,15 +525,49 @@ export function ClaimInspector() {
 
           {/* Claimable Balances List */}
           <section aria-label="Claimable balances" className="space-y-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-editorial text-3xl text-[#f2f0f7]">
-                Pending Claimable Balances{" "}
-                <span className="font-mono text-lg text-ink-muted">({result.claims.length})</span>
-              </h2>
-              <span className="text-xs font-light text-ink-muted">
-                Read-only snapshot — does not prove settlement
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-editorial text-3xl text-[#f2f0f7]">
+                  Pending Claimable Balances{" "}
+                  <span className="font-mono text-lg text-ink-muted">({result.claims.length})</span>
+                </h2>
+                <span className="text-xs font-light text-ink-muted">
+                  Read-only snapshot — does not prove settlement
+                </span>
+              </div>
+              {wallet.state.publicKey ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCreateDemoClaim()}
+                  disabled={isCreatingDemo}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-medium text-white transition hover:border-white/30 disabled:opacity-50"
+                >
+                  {isCreatingDemo ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      Minting CLDEMO...
+                    </>
+                  ) : (
+                    <>
+                      <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                      Create Testnet Demo Claim (CLDEMO)
+                    </>
+                  )}
+                </button>
+              ) : null}
             </div>
+
+            {demoNotice ? (
+              <div
+                className={`rounded-xl border px-4 py-3 text-xs ${
+                  demoNotice.kind === "ok"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                    : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                }`}
+              >
+                {demoNotice.message}
+              </div>
+            ) : null}
 
             {result.claims.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/[0.1] px-6 py-14 text-center">
@@ -461,6 +578,15 @@ export function ClaimInspector() {
                   Horizon Testnet returned zero claimable balances listing this account as a
                   claimant.
                 </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <Link
+                    href="/receipts/ff3637c04167ad408c31ed9fa059456012eb8a0928327a761c81eccb73fc5dfb"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-xs text-white transition hover:border-white/30"
+                  >
+                    View Verified Testnet Receipt
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
