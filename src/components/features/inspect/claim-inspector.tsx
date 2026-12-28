@@ -262,7 +262,10 @@ export function ClaimInspector() {
         );
         setDemoNotice({
           kind: "err",
-          message: formatted.message,
+          message:
+            response.status === 429
+              ? `${payload.error?.message ?? formatted.message} You can recover any existing pending claim below or try another Testnet wallet.`
+              : formatted.message,
         });
         return;
       }
