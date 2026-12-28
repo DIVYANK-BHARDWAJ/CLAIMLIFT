@@ -12,16 +12,27 @@ export interface SystemServiceStatus {
 }
 
 const HOME_HORIZON_CACHE_TTL_MS = 30_000;
+let providerConnectedCache: { ok: boolean; expiresAtMs: number } | null = null;
+
+async function getProviderConnectedCached(): Promise<boolean> {
+  const now = Date.now();
+  if (providerConnectedCache && now < providerConnectedCache.expiresAtMs) {
+    return providerConnectedCache.ok;
+  }
+  const ok = await isLiveProviderConnected().catch(() => false);
+  providerConnectedCache = { ok, expiresAtMs: now + HOME_HORIZON_CACHE_TTL_MS };
+  return ok;
+}
 
 /**
  * Checks live runtime health of CLAIMLIFT services without blocking SSR on
- * every navigation (reuses cached Horizon readiness probe + DB provider check).
+ * every navigation (reuses cached Horizon readiness probe + cached DB provider check).
  * Never hardcodes external services as online.
  */
 export async function getLiveSystemStatus(): Promise<readonly SystemServiceStatus[]> {
   const [horizonStatus, providerConnected] = await Promise.all([
     checkHorizonReadinessCached({ ttlMs: HOME_HORIZON_CACHE_TTL_MS }),
-    isLiveProviderConnected().catch(() => false),
+    getProviderConnectedCached(),
   ]);
 
   const horizonOnline = horizonStatus.ok;

@@ -1,9 +1,10 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { EditorialHero } from "@/components/features/home/editorial-hero";
 import { Badge, type BadgeVariant } from "@/components/ui";
-import { getRecoveryOrchestrator } from "@/core";
-import type { AttemptStatus } from "@/domain";
+import { getAuthService, getRecoveryOrchestrator, SESSION_COOKIE_NAME } from "@/core";
+import type { AttemptStatus, RecoveryAttempt } from "@/domain";
 import { getLiveSystemStatus, type ServiceHealthState } from "@/lib/system-status";
 import { isSafeTxHash, truncateMiddle } from "@/lib/utils";
 
@@ -37,18 +38,69 @@ function getHealthDot(state: ServiceHealthState): string {
   }
 }
 
+const PUBLIC_METRICS_CACHE_TTL_MS = 15_000;
+let cachedMetrics: {
+  confirmedRecoveries: number;
+  pendingAttempts: number;
+  verifiedReceipts: number;
+  expiresAtMs: number;
+} | null = null;
+
+async function resolveAuthenticatedPublicKey(): Promise<string | null> {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (!token) return null;
+    const session = await getAuthService().validateSessionToken(token);
+    return session.publicKey;
+  } catch {
+    return null;
+  }
+}
+
 async function loadSafeSummary() {
   try {
-    const data = await getRecoveryOrchestrator().getSummary();
-    return { ...data, persistenceUnavailable: false as const };
+    const now = Date.now();
+    const [authenticatedPublicKey, metrics] = await Promise.all([
+      resolveAuthenticatedPublicKey(),
+      cachedMetrics && now < cachedMetrics.expiresAtMs
+        ? Promise.resolve(cachedMetrics)
+        : getRecoveryOrchestrator()
+            .getSummary()
+            .then((data) => {
+              cachedMetrics = {
+                confirmedRecoveries: data.confirmedRecoveries,
+                pendingAttempts: data.pendingAttempts,
+                verifiedReceipts: data.verifiedReceipts,
+                expiresAtMs: Date.now() + PUBLIC_METRICS_CACHE_TTL_MS,
+              };
+              return cachedMetrics;
+            }),
+    ]);
+
+    let recentAttempts: readonly RecoveryAttempt[] = [];
+    if (authenticatedPublicKey) {
+      const userAttempts = await getRecoveryOrchestrator().listAttempts({
+        recipientPublicKey: authenticatedPublicKey,
+      });
+      recentAttempts = userAttempts.slice(0, 5);
+    }
+
+    return {
+      confirmedRecoveries: metrics.confirmedRecoveries,
+      pendingAttempts: metrics.pendingAttempts,
+      verifiedReceipts: metrics.verifiedReceipts,
+      recentAttempts,
+      authenticated: Boolean(authenticatedPublicKey),
+      persistenceUnavailable: false as const,
+    };
   } catch {
     return {
-      totalAttempts: 0,
       confirmedRecoveries: 0,
       pendingAttempts: 0,
-      failedOrExpiredAttempts: 0,
       verifiedReceipts: 0,
-      recentAttempts: [],
+      recentAttempts: [] as readonly RecoveryAttempt[],
+      authenticated: false,
       persistenceUnavailable: true as const,
     };
   }
@@ -100,7 +152,9 @@ export default async function HomePage() {
                   <p className="text-sm text-ink-secondary">
                     {summary.persistenceUnavailable
                       ? "Database unavailable — configure DATABASE_URL in .env.local to load live records."
-                      : "No recovery attempts recorded yet."}
+                      : !summary.authenticated
+                        ? "Connect and sign in with your wallet to view your recent recovery attempts."
+                        : "No recovery attempts recorded for your wallet yet."}
                   </p>
                   <p className="mt-1.5 text-xs text-ink-muted">
                     Inspect a Stellar Testnet account to diagnose pending claimable balances and
