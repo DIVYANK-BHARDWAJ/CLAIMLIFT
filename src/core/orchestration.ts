@@ -203,7 +203,7 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       };
     },
 
-    async getSummary() {
+    async getSummary(options?: { readonly recipientPublicKey?: string | null | undefined }) {
       const pendingStatuses = [
         "CREATED",
         "ELIGIBILITY_CHECKED",
@@ -220,7 +220,15 @@ export function createRecoveryOrchestrator(deps: OrchestrationDeps) {
       if (deps.attempts.getSummaryStats && deps.receipts.countAll) {
         const [stats, recentAttempts, verifiedReceipts] = await Promise.all([
           deps.attempts.getSummaryStats(),
-          deps.attempts.listAll(),
+          options?.recipientPublicKey
+            ? deps.attempts.listByRecipient
+              ? deps.attempts.listByRecipient(options.recipientPublicKey)
+              : deps.attempts
+                  .listAll()
+                  .then((rows) =>
+                    rows.filter((r) => r.recipientPublicKey === options.recipientPublicKey),
+                  )
+            : Promise.resolve([]),
           deps.receipts.countAll(),
         ]);
         let pendingAttempts = 0;

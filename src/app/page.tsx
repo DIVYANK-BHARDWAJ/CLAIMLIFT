@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -38,13 +39,24 @@ function getHealthDot(state: ServiceHealthState): string {
   }
 }
 
-const PUBLIC_METRICS_CACHE_TTL_MS = 15_000;
-let cachedMetrics: {
-  confirmedRecoveries: number;
-  pendingAttempts: number;
-  verifiedReceipts: number;
-  expiresAtMs: number;
-} | null = null;
+const getCachedPublicMetrics = unstable_cache(
+  async () => {
+    const data = await getRecoveryOrchestrator().getSummary();
+    return {
+      confirmedRecoveries: data.confirmedRecoveries,
+      pendingAttempts: data.pendingAttempts,
+      verifiedReceipts: data.verifiedReceipts,
+    };
+  },
+  ["claimlift-public-summary-metrics"],
+  { revalidate: 15 },
+);
+
+const getCachedSystemStatus = unstable_cache(
+  async () => getLiveSystemStatus(),
+  ["claimlift-public-system-status"],
+  { revalidate: 30 },
+);
 
 async function resolveAuthenticatedPublicKey(): Promise<string | null> {
   try {
@@ -60,22 +72,9 @@ async function resolveAuthenticatedPublicKey(): Promise<string | null> {
 
 async function loadSafeSummary() {
   try {
-    const now = Date.now();
     const [authenticatedPublicKey, metrics] = await Promise.all([
       resolveAuthenticatedPublicKey(),
-      cachedMetrics && now < cachedMetrics.expiresAtMs
-        ? Promise.resolve(cachedMetrics)
-        : getRecoveryOrchestrator()
-            .getSummary()
-            .then((data) => {
-              cachedMetrics = {
-                confirmedRecoveries: data.confirmedRecoveries,
-                pendingAttempts: data.pendingAttempts,
-                verifiedReceipts: data.verifiedReceipts,
-                expiresAtMs: Date.now() + PUBLIC_METRICS_CACHE_TTL_MS,
-              };
-              return cachedMetrics;
-            }),
+      getCachedPublicMetrics(),
     ]);
 
     let recentAttempts: readonly RecoveryAttempt[] = [];
@@ -107,7 +106,10 @@ async function loadSafeSummary() {
 }
 
 export default async function HomePage() {
-  const [summary, systemServices] = await Promise.all([loadSafeSummary(), getLiveSystemStatus()]);
+  const [summary, systemServices] = await Promise.all([
+    loadSafeSummary(),
+    getCachedSystemStatus().catch(() => getLiveSystemStatus()),
+  ]);
 
   return (
     <div>
