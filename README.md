@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=UNXO7PL67T8">
-    <img src="https://i.ytimg.com/vi/UNXO7PL67T8/mqdefault.jpg" width="560" alt="Play the ClaimLift demo on YouTube — unlock stuck tokens on Stellar Testnet">
+    <img src="docs/assets/claimlift-demo.svg" width="800" alt="Play the ClaimLift demo on YouTube — unlock stuck tokens on Stellar Testnet">
   </a>
 </p>
 
