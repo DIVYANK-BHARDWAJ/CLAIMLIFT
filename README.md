@@ -1,18 +1,112 @@
-# CLAIMLIFT 2.0
+<h1 align="center">ClaimLift 2.0</h1>
 
-Deterministic payment-recovery infrastructure for **Stellar** issued-asset claimable balances (**Testnet-only MVP**).
+<p align="center"><strong>Find pending Stellar payments. See what’s blocking them. Claim what you can.</strong></p>
 
-CLAIMLIFT diagnoses why a recipient cannot claim a Stellar issued-asset claimable balance, classifies eligibility with a pure deterministic policy engine, coordinates provider-funded recovery across an atomic **4-operation dual-signature transaction**, reconciles uncertain outcomes hash-first, and independently verifies settlement directly against the Stellar Testnet ledger.
+<p align="center">
+  <a href="#run-locally">Run locally</a> ·
+  <a href="https://www.youtube.com/watch?v=UNXO7PL67T8">▶ Watch the demo</a> ·
+  <a href="#verify-a-recovery">Verify a recovery</a> ·
+  <a href="docs/openapi.yaml">API</a> ·
+  <a href="#11-documentation-index">Docs</a>
+</p>
 
-> **Network Scope:** Strictly **Stellar Testnet** (`Test SDF Network ; September 2015`). Mainnet endpoints, passphrases, and real-value assets are rejected across configuration, inspection, signing, and verification.
->
-> **Decision Integrity:** Eligibility, pricing, transaction construction, signing, and settlement verification are deterministic — **no AI or LLM** participates in financial decisions.
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=UNXO7PL67T8">
+    <img src="https://i.ytimg.com/vi/UNXO7PL67T8/mqdefault.jpg" width="560" alt="Play the ClaimLift demo on YouTube — unlock stuck tokens on Stellar Testnet">
+  </a>
+</p>
 
----
+Someone sent you **100 tokens**, but your wallet needs more XLM before it can accept them. ClaimLift checks your account, explains the missing requirement and shows what you would receive before you sign.
 
-## Verified Live Testnet Evidence
+> **Stellar Testnet only.** Use test assets. Never enter a wallet secret or recovery phrase into ClaimLift.
 
-Judges can independently verify the completed fresh Testnet recovery **without** accessing our database or holding any private keys:
+## Run locally
+
+**You need** [Git](https://git-scm.com/downloads), [Node.js 24 LTS with npm](https://nodejs.org/en/download) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) or a local Docker Engine. Start Docker and wait until it’s running. You’ll need internet access for Stellar Testnet.
+
+### 1. Copy these four lines
+
+Open **PowerShell** on Windows or **Terminal** on macOS/Linux in a folder where you want the project. Run each line in order. Use a fresh clone and skip all manual environment setup.
+
+```sh
+git clone https://github.com/DIVYANK-BHARDWAJ/CLAIMLIFT.git
+cd CLAIMLIFT
+npm ci
+node scripts/local-start.mjs
+```
+
+The [launcher](scripts/local-start.mjs) starts PostgreSQL 16 on your computer, generates local credentials, applies the Prisma migrations and starts the web app. The first run downloads a database image. Leave the terminal open.
+
+### 2. Try it without a wallet
+
+Open **[localhost:3000/inspect](http://localhost:3000/inspect)** once Next.js says it’s ready. Paste this public address from a recorded Testnet recovery and select **Inspect Account**.
+
+```text
+GDBPI2642P7S7XIXHMYJGP2DKTETNZL4F745ND45TPD34F5REFZAOQJH
+```
+
+Look for a ledger number and account status. **Zero pending claims is a valid result.** The example payment was already claimed. Testnet accounts and history can also disappear after resets. You can inspect any current Testnet public address beginning with `G`.
+
+[Open the dashboard](http://localhost:3000) · [Check API health](http://localhost:3000/api/v1/health) · [Check dependencies](http://localhost:3000/api/v1/ready)
+
+### 3. Start the worker for recovery testing
+
+For background reconciliation and quote expiry, open a second terminal **inside the CLAIMLIFT folder** after step 1 is ready. Run this command and leave it open. It uses the same local database and downloads `tsx` if needed.
+
+```sh
+node scripts/local-start.mjs worker
+```
+
+**What’s included?** You can inspect accounts and check historical transactions without a Neon account or signing keys. A new claim needs an eligible balance and a Testnet wallet. The isolated preview leaves provider signing and demo issuance disabled. For those features use the [Testnet setup guide](docs/testnet-e2e-runbook.md) in a separately configured checkout.
+
+<details>
+<summary><strong>Stop, restart or fix a setup problem</strong></summary>
+
+Press **Ctrl+C** in each running terminal. Stop the database with `docker stop claimlift-preview-pg`. Your local data stays in the container.
+
+Next time, start Docker, open the project folder and run `node scripts/local-start.mjs` again. Repeat step 3 if needed.
+
+| What you see | What to do |
+| --- | --- |
+| `git`, `node` or `npm` is missing | Install the tools above and reopen the terminal. |
+| `package.json` is missing | Run `cd CLAIMLIFT` from the folder where you cloned it. |
+| Docker connection error | Start Docker Desktop, use Linux containers and check `docker info`. |
+| Port already in use | Stop the previous preview or free ports 3000 and 55433. |
+| Active environment files detected | Use a fresh clone in a new folder. Keep existing secrets in their original checkout. |
+| Health works but readiness fails | Check Docker, the worker and your connection to Stellar Testnet Horizon. |
+| Provider unavailable | Expected on a fresh local database. No provider funds or issuer keys are bundled. |
+
+</details>
+
+## How ClaimLift chooses a route
+
+A **trustline** lets a Stellar account hold a specific token from a specific issuer. Opening one can require extra XLM to stay in the account as a reserve.
+
+| Your wallet | Recommended action | Provider fee |
+| --- | --- | --- |
+| Already able to receive the asset | Claim directly | None |
+| Missing the trustline, with enough XLM | Create the trustline and claim together | None |
+| Short on XLM, with an eligible claim and available provider | Review a funding quote and sign with the provider | Shown before signing |
+| Claim blocked or unsupported | Review the reason before continuing | No transaction |
+
+Network fees can still apply. The wallet signs the transaction. ClaimLift uses deterministic rules for eligibility, pricing and verification.
+
+## Verify a recovery
+
+**100 TLIFT claimed → 0.11 TLIFT paid to the provider → 99.89 TLIFT received.** The provider transferred 0.55 XLM to the recipient. All four operations settled together in Testnet ledger **6,466,397**.
+
+[View the historical transaction on Stellar Expert](https://stellar.expert/explorer/testnet/tx/a813439a652495f45ece8c182f5005a6cbdda952d41dc856f1b4046339a82522)
+
+To check it through your local API, keep the app running and paste this in another terminal. No wallet is needed.
+
+```sh
+node -e "fetch('http://localhost:3000/api/v1/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({txHash:'a813439a652495f45ece8c182f5005a6cbdda952d41dc856f1b4046339a82522'})}).then(r=>r.json()).then(console.log)"
+```
+
+Look for `VERIFIED` if Horizon still serves the transaction. A historical hash cannot be used to claim the same balance again.
+
+<details>
+<summary>Transaction details and prior evidence</summary>
 
 | Field                     | Verified Value                                                                                              |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -34,7 +128,7 @@ Judges can independently verify the completed fresh Testnet recovery **without**
 
 _(Additional prior historical Testnet evidence — `ff3637c0...` at ledger `#6441147` and `2b332889...` at ledger `#6436682` — is recorded in [docs/evidence/2026-12-25-testnet-e2e.md](docs/evidence/2026-12-25-testnet-e2e.md). Executing a **new** live recovery requires a funded disposable Testnet provider keypair and explicit manual wallet approval.)_
 
----
+</details>
 
 ## 1. Problem Statement
 
@@ -49,6 +143,8 @@ When an issued-asset payment is delivered as a **claimable balance** to an accou
 ---
 
 ## 2. Recovery Lifecycle
+
+The provider-funded route follows this sequence. Direct and self-funded claims skip provider reservation and co-signing.
 
 ```mermaid
 flowchart LR
@@ -159,7 +255,7 @@ _(No public hosting URL is claimed in this repository — confirm your live depl
 
 ## 7. Environment Configuration
 
-Copy `.env.example` to `.env.local` for local development. **Never commit `.env.local` or real secrets.**
+For manual configuration only, copy `.env.example` to `.env.local`. Skip this section when using the preview launcher. **Never commit `.env.local` or real secrets.**
 
 ### Public Variables (Browser-Safe)
 
@@ -202,39 +298,11 @@ See [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) and `.env.tea
 
 ---
 
-## 8. Local Setup & Testing
+## 8. Developer setup and tests
 
-### Prerequisites
+For the local app, use [Run locally](#run-locally). The following commands are for developers running the test suite in **Bash** with a separate disposable PostgreSQL instance.
 
-- Node.js 22+ and `npm`
-- PostgreSQL 16 (Docker or local instance)
-
-### A. Install & Configure
-
-```bash
-git clone https://github.com/DIVYANK-BHARDWAJ/CLAIMLIFT.git
-cd CLAIMLIFT
-npm ci
-cp .env.example .env.local
-```
-
-Generate a local CSRF secret:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Set `DATABASE_URL`, `DIRECT_URL`, and `CLAIMLIFT_CSRF_SECRET` in `.env.local`. Quote `NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"` if sourcing `.env.local` in a shell.
-
-### B. Start Local PostgreSQL & Apply Migrations
-
-```bash
-docker run --name claimlift-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=claimlift_dev -p 5432:5432 -d postgres:16-alpine
-npm run db:generate
-npm run db:migrate:deploy
-```
-
-### C. Run Tests Safely (Isolated Test Database Only)
+### Run Tests Safely (Isolated Test Database Only)
 
 > **CRITICAL:** Destructive DB-backed Vitest suites truncate test tables. **Never** run them against shared Neon `neondb` or `claimlift_dev`. The repository includes `src/db/test-db-guard.ts` (`assertSafeTestDatabaseUrl`) which explicitly rejects `neondb`, `claimlift_dev`, non-`test` database names, and un-opted-in `*.neon.tech` hosts.
 
@@ -255,46 +323,19 @@ npx vitest run \
 **Full suite against isolated local `claimlift_test`:**
 
 ```bash
-docker exec claimlift-pg psql -U postgres -c "CREATE DATABASE claimlift_test;"
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/claimlift_test" \
-DIRECT_URL="postgresql://postgres:postgres@localhost:5432/claimlift_test" \
+# Stop here if the container cannot start.
+docker run --name claimlift-tests -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=claimlift_test -p 127.0.0.1:55434:5432 -d postgres:16-alpine
+# Wait for PostgreSQL to accept TCP connections before continuing.
+until docker exec claimlift-tests pg_isready -h 127.0.0.1 -U postgres -d claimlift_test; do sleep 1; done
+npm run db:generate
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55434/claimlift_test" \
+DIRECT_URL="postgresql://postgres:postgres@127.0.0.1:55434/claimlift_test" \
 npm run db:migrate:deploy
 
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/claimlift_test" \
-TEST_DATABASE_URL="postgresql://postgres:postgres@localhost:5432/claimlift_test" \
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55434/claimlift_test" \
+TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:55434/claimlift_test" \
 npm test
 ```
-
-### D. Run the App & Worker
-
-```bash
-npx next dev --webpack
-```
-
-Open [http://localhost:3000](http://localhost:3000). In a separate terminal, start the reconciliation worker (pass `DATABASE_URL` explicitly if not loaded by your shell):
-
-```bash
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/claimlift_dev?schema=public" \
-npx --yes tsx src/worker/run-worker.ts
-```
-
-_(Note: Do **not** run a second reconciliation worker against a shared database where another worker is active, to avoid Stellar `tx_bad_seq` collisions.)_
-
-### E. Independently Verify the Historical Testnet Recovery
-
-With the app running (no private keys or database records required):
-
-```bash
-curl -sS -X POST -H "Content-Type: application/json" \
-  -d '{"txHash":"a813439a652495f45ece8c182f5005a6cbdda952d41dc856f1b4046339a82522"}' \
-  http://localhost:3000/api/v1/verify
-```
-
-Or open `http://localhost:3000/receipts/a813439a652495f45ece8c182f5005a6cbdda952d41dc856f1b4046339a82522`.
-
-For running a **new** live Testnet recovery with a disposable provider keypair and manual wallet approval, follow [docs/testnet-e2e-runbook.md](docs/testnet-e2e-runbook.md).
-
----
 
 ## 9. Package Scripts
 
